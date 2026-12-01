@@ -1,0 +1,1109 @@
+package com.example.core.localization
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+
+enum class AppLanguage(val code: String, val nativeLabel: String) {
+    ENGLISH("en", "English"),
+    BANGLA("bn", "বাংলা");
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage =
+            entries.firstOrNull { it.code == code } ?: ENGLISH
+    }
+}
+
+val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.ENGLISH }
+val LocalAppStrings = staticCompositionLocalOf<AppStrings> { EnglishStrings }
+
+@Composable
+fun strings(): AppStrings = LocalAppStrings.current
+
+fun stringsFor(language: AppLanguage): AppStrings = when (language) {
+    AppLanguage.ENGLISH -> EnglishStrings
+    AppLanguage.BANGLA -> BanglaStrings
+}
+
+fun bilingualText(en: String, bn: String, lang: AppLanguage): Pair<String, String?> {
+    return when (lang) {
+        AppLanguage.BANGLA -> if (bn.isNotBlank()) bn to null else en to "English fallback"
+        AppLanguage.ENGLISH -> if (en.isNotBlank()) en to null else bn to "বাংলা fallback"
+    }
+}
+
+fun formatNumberForLanguage(value: Number, lang: AppLanguage): String {
+    val raw = value.toString()
+    if (lang != AppLanguage.BANGLA) return raw
+    val bnDigits = charArrayOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')
+    return buildString {
+        for (ch in raw) {
+            if (ch in '0'..'9') append(bnDigits[ch - '0']) else append(ch)
+        }
+    }
+}
+
+fun formatBdtPrice(amountBdt: Double, lang: AppLanguage): String {
+    val safe = if (amountBdt.isFinite() && amountBdt > 0.0) amountBdt else 0.0
+    return if (safe % 1.0 == 0.0) {
+        "৳${formatNumberForLanguage(safe.toLong(), lang)}"
+    } else {
+        val numeric = String.format(java.util.Locale.US, "%.2f", safe)
+        val bnDigits = charArrayOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')
+        val out = if (lang == AppLanguage.BANGLA) {
+            numeric.map { ch -> if (ch in '0'..'9') bnDigits[ch - '0'] else ch }.joinToString("")
+        } else numeric
+        "৳$out"
+    }
+}
+
+interface AppStrings {
+    val appName: String
+    val tagline: String
+    val navHome: String
+    val navExplore: String
+    val navResults: String
+    val navNotifications: String
+    val navProfile: String
+    val welcomeTitle: String
+    val welcomeSubtitle: String
+    val chooseLanguage: String
+    val continueBtn: String
+    val signInTitle: String
+    val signInSubtitle: String
+    val signInWithGoogle: String
+    val emailAuthTitle: String
+    val emailAuthNotConfigured: String
+    val facebookAuthTitle: String
+    val facebookAuthNotConfigured: String
+    val verifyEmailTitle: String
+    val verifyEmailBody: String
+    val resendVerification: String
+    val iHaveVerified: String
+    val openEmailApp: String
+    val changeEmailSignOut: String
+    val accountBlockedTitle: String
+    val accountBlockedBody: String
+    val greetingHello: String
+    val quickContinue: String
+    val quickExplore: String
+    val quickResults: String
+    val quickActivity: String
+    val subjectsTitle: String
+    val featuredQuizzes: String
+    val recentQuizzes: String
+    val upcomingExams: String
+    val dailyChallenge: String
+    val recentResult: String
+    val rewardsTitle: String
+    val announcementsTitle: String
+    val needHelpTitle: String
+    val openSupport: String
+    val searchQuizzesHint: String
+    val filterAll: String
+    val filterFree: String
+    val filterApproved: String
+    val difficultyEasy: String
+    val difficultyMedium: String
+    val difficultyHard: String
+    val quizDetails: String
+    val rulesTitle: String
+    val durationLabel: String
+    val questionsLabel: String
+    val marksLabel: String
+    val negativeMarksLabel: String
+    val attemptLimitLabel: String
+    val answerPolicyLabel: String
+    val lockOnFirstSelectDesc: String
+    val editableUntilSubmitDesc: String
+    val networkLossWarning: String
+    val startQuizBtn: String
+    val showQrCodeBtn: String
+    val sheetCodeLabel: String
+    val lookupByCode: String
+    val enterSheetCode: String
+    val answerLockedNotice: String
+    val answerEditableNotice: String
+    val submitQuizBtn: String
+    val confirmSubmitTitle: String
+    val confirmSubmitBody: String
+    val exitExamTitle: String
+    val exitExamBody: String
+    val cancel: String
+    val confirm: String
+    val retry: String
+    val loading: String
+    val emptyTitle: String
+    val emptySubtitle: String
+    val offlineBanner: String
+    val scoreLabel: String
+    val correctLabel: String
+    val incorrectLabel: String
+    val skippedLabel: String
+    val accuracyLabel: String
+    val timeTakenLabel: String
+    val passedLabel: String
+    val failedLabel: String
+    val reviewAnswersBtn: String
+    val retakeBtn: String
+    val backHomeBtn: String
+    val reportQuestionBtn: String
+    val delayedReleaseNotice: String
+    val totalAttempts: String
+    val avgScore: String
+    val bestScore: String
+    val completedExams: String
+    val activityTitle: String
+    val notificationsTitle: String
+    val markAllRead: String
+    val enablePushBanner: String
+    val enablePushBtn: String
+    val walletTitle: String
+    val walletNotice: String
+    val redeemCoupon: String
+    val couponCodeHint: String
+    val profileTitle: String
+    val editProfile: String
+    val displayNameLabel: String
+    val phoneLabel: String
+    val saveBtn: String
+    val settingsTitle: String
+    val themeTitle: String
+    val themeModeLabel: String
+    val languageLabel: String
+    val reduceMotionLabel: String
+    val soundLabel: String
+    val hapticsLabel: String
+    val textSizeLabel: String
+    val exportDataBtn: String
+    val deleteAccountBtn: String
+    val deleteAccountConfirm: String
+    val signOutBtn: String
+    val supportTitle: String
+    val newTicketBtn: String
+    val ticketSubjectHint: String
+    val messageHint: String
+    val attachFileBtn: String
+    val sendBtn: String
+    val faqTitle: String
+    val termsTitle: String
+    val privacyTitle: String
+    val educationalComplianceNote: String
+    // Auth Screens (Reference UI & Complete Flows)
+    val brandOnline: String
+    val brandQuiz: String
+    val mottoLearn: String
+    val mottoPractice: String
+    val mottoEarn: String
+    val loginHeroSubtitle: String
+    val continueWithGoogle: String
+    val continueWithFacebook: String
+    val orDivider: String
+    val emailAddressHint: String
+    val passwordHint: String
+    val confirmPasswordHint: String
+    val rememberMe: String
+    val forgotPasswordLink: String
+    val loginButton: String
+    val dontHaveAccount: String
+    val registerNowLink: String
+    val createAccountPrefix: String
+    val createAccountSuffix: String
+    val joinQuizRevolutionPrefix: String
+    val joinQuizRevolutionHighlight: String
+    val fullNameHint: String
+    val phoneOptionalHint: String
+    val registerButton: String
+    val orRegisterWith: String
+    val googleShort: String
+    val facebookShort: String
+    val agreePrefix: String
+    val termsAndConditions: String
+    val andConjunction: String
+    val privacyPolicyLink: String
+    val alreadyHaveAccount: String
+    val loginLink: String
+    val forgotPasswordTitle: String
+    val forgotPasswordSubtitle: String
+    val sendResetLinkBtn: String
+    val backToLoginBtn: String
+    val resetLinkSentMsg: String
+    val verificationSentMsg: String
+    val verificationNotYetMsg: String
+    val showPasswordDesc: String
+    val hidePasswordDesc: String
+    val backButtonDesc: String
+    val passwordStrengthWeak: String
+    val passwordStrengthMedium: String
+    val passwordStrengthStrong: String
+    val errNameRequired: String
+    val errEmailInvalid: String
+    val errPhoneInvalid: String
+    val errPasswordWeak: String
+    val errPasswordMismatch: String
+    val errTermsRequired: String
+    val errWrongCredentials: String
+    val errEmailInUse: String
+    val errUserDisabled: String
+    val errTooManyRequests: String
+    val errNetwork: String
+    val errProviderNotConfigured: String
+    val errFacebookNotConfigured: String
+    val termsDialogBody: String
+    val privacyDialogBody: String
+    // V2 Paid Educational Packs (BDT ৳), 5th Theme, Learning Points, Support & Settings Polish
+    val filterPaidPacks: String
+    val paidPackLabel: String
+    val unlockedBadge: String
+    val unlockPackTitle: String
+    val unlockPackBtn: String
+    val unlockWithCoupon: String
+    val unlockWithPoints: String
+    val gatewayStatusTitle: String
+    val gatewayStatusBody: String
+    val agreeRulesCheckbox: String
+    val continueLearningTitle: String
+    val resumeBtn: String
+    val newlyPublishedTitle: String
+    val streakSummaryTitle: String
+    val sunsetCoralTheme: String
+    val accentColorTitle: String
+    val notifPrefsTitle: String
+    val notifExamsLabel: String
+    val notifResultsLabel: String
+    val notifAnnouncementsLabel: String
+    val notifSupportLabel: String
+    val quietHoursLabel: String
+    val openOsNotifSettings: String
+    val changePasswordBtn: String
+    val changePasswordSentMsg: String
+    val aboutLicensesBtn: String
+    val aboutLicensesBody: String
+    val connectedProvidersLabel: String
+    val memberSinceLabel: String
+    val certificatesEarnedLabel: String
+    val learningPointsTitle: String
+    val learningPointsNotCashBadge: String
+    val availablePointsLabel: String
+    val totalEarnedLabel: String
+    val totalRedeemedLabel: String
+    val benefitsCatalogTitle: String
+    val redeemBenefitBtn: String
+    val pointsLedgerTitle: String
+    val archiveBtn: String
+    val learningBenefitsFilter: String
+    val closeTicketBtn: String
+    val reopenTicketBtn: String
+    val attachPdfOrImageBtn: String
+    val shareCertificateBtn: String
+    val subjectAnalyticsTitle: String
+    val searchResultsHint: String
+    val filterPassed: String
+    val filterFailed: String
+    val sortNewest: String
+    val sortPopular: String
+    val sortDifficulty: String
+    val scanQrBtn: String
+    val qrScannerTitle: String
+    val qrScannerHint: String
+    val scanFromGalleryBtn: String
+    val cameraPermissionDenied: String
+    val grantPermissionBtn: String
+    val qrNotFoundMsg: String
+    val leaderboardTitle: String
+    val leaderboardEmpty: String
+    val rankLabel: String
+    val allQuizzesFilter: String
+    val topPerformersSubtitle: String
+    val youBadge: String
+    val recentSearchesTitle: String
+    val clearLabel: String
+    val changeAvatarBtn: String
+    val printCertificateBtn: String
+    val availableCouponsTitle: String
+    val applyCouponBtn: String
+    val navWallet: String
+    val continueWithGithub: String
+    val githubShort: String
+    val walletHomeHello: String
+    val yourWalletBalance: String
+    val viewDetailsBtn: String
+    val addMoneyBtn: String
+    val withdrawBtn: String
+    val couponsQuickBtn: String
+    val playQuizEarnTitle: String
+    val playQuizEarnSubtitle: String
+    val walletDashboardTitle: String
+    val availableBalanceLabel: String
+    val verifiedBadgeLabel: String
+    val addMoneyBalanceLabel: String
+    val rewardBalanceLabel: String
+    val recentTransactionsTitle: String
+    val choosePaymentMethod: String
+    val enterAmountLabel: String
+    val enterCustomAmountHint: String
+    val proceedToPayBtn: String
+    val paymentTitle: String
+    val sendMoneyToLabel: String
+    val copyNumberBtn: String
+    val copyAmountBtn: String
+    val transactionIdLabel: String
+    val trxIdHint: String
+    val pasteBtn: String
+    val verifyPaymentBtn: String
+    val autoVerifyHint: String
+    val paymentSuccessTitle: String
+    val addedToWalletMsg: String
+    val newBalanceLabel: String
+    val backToWalletBtn: String
+    val verifiedByFirebaseLabel: String
+    val depositPendingTitle: String
+    val depositPendingDesc: String
+    val withdrawMoneyTitle: String
+    val minimumWithdrawLabel: String
+    val requestWithdrawBtn: String
+    val selectMethodTitle: String
+    val instantBadge: String
+    val nextBtn: String
+    val savedPayoutMethodTitle: String
+    val accountNumberLabel: String
+    val withdrawPinLabel: String
+    val currentPinLabel: String
+    val savePayoutPinBtn: String
+    val confirmWithdrawalTitle: String
+    val methodLabel: String
+    val amountLabel: String
+    val accountLabel: String
+    val withdrawProcessingNotice: String
+    val confirmRequestBtn: String
+    val withdrawalStatusTitle: String
+    val requestSubmittedTitle: String
+    val requestSubmittedDesc: String
+    val trackStatusBtn: String
+    val payWithWalletBtn: String
+    val rewardPrizeLabel: String
+    val rewardWonLabel: String
+    val insufficientWalletBalance: String
+    val walletDisabledNotice: String
+    val copiedToClipboardMsg: String
+    val aiAutoQuizTitle: String
+    val aiAutoQuizSubtitle: String
+    val generateAiQuizBtn: String
+    val quizTopicHint: String
+    val generatingQuizLabel: String
+    val adminPortalTitle: String
+    val adminPortalSubtitle: String
+    val pendingDepositsTab: String
+    val pendingWithdrawalsTab: String
+    val walletConfigTab: String
+    val addAdminByEmailLabel: String
+    val grantAdminBtn: String
+    val backupSyncTab: String
+    val connectBackupBtn: String
+    val disconnectBackupBtn: String
+    val syncBackupNowBtn: String
+    val authSliderMaxWarning: String
+    val placementLabel: String
+    val approveBtn: String
+    val rejectBtn: String
+    val addAutoPayBtn: String
+}
+
+object EnglishStrings : AppStrings {
+    override val appName = "Online Quiz"
+    override val tagline = "Learn, Practice & Excel"
+    override val navHome = "Home"
+    override val navExplore = "Explore"
+    override val navResults = "Results"
+    override val navNotifications = "Notices"
+    override val navProfile = "Profile"
+    override val welcomeTitle = "Welcome to Online Quiz"
+    override val welcomeSubtitle = "Bilingual academic assessments, instant analytics, and guided answer review for students."
+    override val chooseLanguage = "Choose your language"
+    override val continueBtn = "Continue"
+    override val signInTitle = "Sign in to your study space"
+    override val signInSubtitle = "Securely sync your attempts, progress, and certificates across devices."
+    override val signInWithGoogle = "Sign in with Google"
+    override val emailAuthTitle = "Email & Password"
+    override val emailAuthNotConfigured = "Not configured — enable Email/Password provider in Firebase Console to activate."
+    override val facebookAuthTitle = "Facebook Login"
+    override val facebookAuthNotConfigured = "Not configured — requires Meta Developer App ID and Firebase provider setup."
+    override val verifyEmailTitle = "Verify your email"
+    override val verifyEmailBody = "Please check your inbox and verify your email address before accessing exams."
+    override val resendVerification = "Resend verification email"
+    override val iHaveVerified = "I have verified"
+    override val openEmailApp = "Open email app"
+    override val changeEmailSignOut = "Sign out / switch account"
+    override val accountBlockedTitle = "Account Suspended"
+    override val accountBlockedBody = "Your account is currently suspended. Contact Support for assistance."
+    override val greetingHello = "Welcome back"
+    override val quickContinue = "Continue"
+    override val quickExplore = "Explore"
+    override val quickResults = "Results"
+    override val quickActivity = "Activity"
+    override val subjectsTitle = "Subjects"
+    override val featuredQuizzes = "Featured Quizzes"
+    override val recentQuizzes = "Recently Added"
+    override val upcomingExams = "Upcoming Exams"
+    override val dailyChallenge = "Daily Practice Challenge"
+    override val recentResult = "Recent Result"
+    override val rewardsTitle = "Educational Incentives"
+    override val announcementsTitle = "Announcements"
+    override val needHelpTitle = "Need help with an exam?"
+    override val openSupport = "Open Support Chat"
+    override val searchQuizzesHint = "Search subjects or quizzes..."
+    override val filterAll = "All"
+    override val filterFree = "Free"
+    override val filterApproved = "Approved Access"
+    override val difficultyEasy = "Easy"
+    override val difficultyMedium = "Medium"
+    override val difficultyHard = "Hard"
+    override val quizDetails = "Quiz Details"
+    override val rulesTitle = "Exam Rules & Policy"
+    override val durationLabel = "Duration"
+    override val questionsLabel = "Questions"
+    override val marksLabel = "Marks / Question"
+    override val negativeMarksLabel = "Negative Marking"
+    override val attemptLimitLabel = "Attempt Limit"
+    override val answerPolicyLabel = "Answer Policy"
+    override val lockOnFirstSelectDesc = "Lock on first selection — once you pick an option, it is saved and locked."
+    override val editableUntilSubmitDesc = "Editable until submit — you may change selections before final submission."
+    override val networkLossWarning = "Timer continues on server if connection drops. Answers already saved are preserved."
+    override val startQuizBtn = "Start Exam Now"
+    override val showQrCodeBtn = "Show QR / Code"
+    override val sheetCodeLabel = "Sheet Code"
+    override val lookupByCode = "Join by Code"
+    override val enterSheetCode = "Enter Quiz Sheet Code"
+    override val answerLockedNotice = "Answer saved and locked"
+    override val answerEditableNotice = "Editable until final submit"
+    override val submitQuizBtn = "Submit Exam"
+    override val confirmSubmitTitle = "Submit Exam?"
+    override val confirmSubmitBody = "Unanswered questions will be marked as Skipped. Are you sure you want to submit?"
+    override val exitExamTitle = "Leave Exam?"
+    override val exitExamBody = "Your server timer will continue running. Previously saved answers are safe."
+    override val cancel = "Cancel"
+    override val confirm = "Confirm"
+    override val retry = "Retry"
+    override val loading = "Loading..."
+    override val emptyTitle = "Nothing here yet"
+    override val emptySubtitle = "Check back soon or try adjusting your filters."
+    override val offlineBanner = "Connection interrupted. Showing last synced state."
+    override val scoreLabel = "Score"
+    override val correctLabel = "Correct"
+    override val incorrectLabel = "Incorrect"
+    override val skippedLabel = "Skipped"
+    override val accuracyLabel = "Accuracy"
+    override val timeTakenLabel = "Time Taken"
+    override val passedLabel = "Passed"
+    override val failedLabel = "Needs Review"
+    override val reviewAnswersBtn = "Review Answers"
+    override val retakeBtn = "Retake Quiz"
+    override val backHomeBtn = "Back to Home"
+    override val reportQuestionBtn = "Report Question"
+    override val delayedReleaseNotice = "Answer explanations are scheduled for delayed release by your instructor."
+    override val totalAttempts = "Attempts"
+    override val avgScore = "Avg Score"
+    override val bestScore = "Best Score"
+    override val completedExams = "Completed"
+    override val activityTitle = "Activity Log"
+    override val notificationsTitle = "Notifications"
+    override val markAllRead = "Mark all read"
+    override val enablePushBanner = "Stay informed about upcoming exams and published results."
+    override val enablePushBtn = "Enable Push Alerts"
+    override val walletTitle = "Rewards & Ledger"
+    override val walletNotice = "Optional sponsor-funded educational incentives only. No paid quiz entry or wagering."
+    override val redeemCoupon = "Redeem Access Coupon"
+    override val couponCodeHint = "Enter coupon code"
+    override val profileTitle = "Profile & Account"
+    override val editProfile = "Edit Profile"
+    override val displayNameLabel = "Display Name"
+    override val phoneLabel = "Phone (Optional)"
+    override val saveBtn = "Save"
+    override val settingsTitle = "Settings"
+    override val themeTitle = "Visual Theme"
+    override val themeModeLabel = "Appearance Mode"
+    override val languageLabel = "Language / ভাষা"
+    override val reduceMotionLabel = "Reduce Motion"
+    override val soundLabel = "Exam Sound Alerts"
+    override val hapticsLabel = "Haptic Feedback"
+    override val textSizeLabel = "Text Size"
+    override val exportDataBtn = "Request Data Export"
+    override val deleteAccountBtn = "Request Account Deletion"
+    override val deleteAccountConfirm = "This schedules permanent deletion of your profile and exam history."
+    override val signOutBtn = "Sign Out"
+    override val supportTitle = "Help & Support"
+    override val newTicketBtn = "New Support Ticket"
+    override val ticketSubjectHint = "Briefly describe your issue"
+    override val messageHint = "Write a message..."
+    override val attachFileBtn = "Attach Image"
+    override val sendBtn = "Send"
+    override val faqTitle = "Frequently Asked Questions"
+    override val termsTitle = "Terms of Service"
+    override val privacyTitle = "Privacy Policy"
+    override val educationalComplianceNote = "Free & skill-based educational assessment platform. No paid entry contests or wagering."
+    override val brandOnline = "Online"
+    override val brandQuiz = "Quiz"
+    override val mottoLearn = "Learn"
+    override val mottoPractice = "Practice"
+    override val mottoEarn = "Earn"
+    override val loginHeroSubtitle = "Challenge your knowledge with exciting quizzes!"
+    override val continueWithGoogle = "Continue with Google"
+    override val continueWithFacebook = "Continue with Facebook"
+    override val orDivider = "OR"
+    override val emailAddressHint = "Email Address"
+    override val passwordHint = "Password"
+    override val confirmPasswordHint = "Confirm Password"
+    override val rememberMe = "Remember Me"
+    override val forgotPasswordLink = "Forgot Password?"
+    override val loginButton = "Login"
+    override val dontHaveAccount = "Don't have an account?"
+    override val registerNowLink = "Register Now"
+    override val createAccountPrefix = "Create"
+    override val createAccountSuffix = "Account"
+    override val joinQuizRevolutionPrefix = "Join the"
+    override val joinQuizRevolutionHighlight = "Quiz Revolution!"
+    override val fullNameHint = "Full Name"
+    override val phoneOptionalHint = "Phone Number (Optional)"
+    override val registerButton = "Register"
+    override val orRegisterWith = "OR Register with"
+    override val googleShort = "Google"
+    override val facebookShort = "Facebook"
+    override val agreePrefix = "I agree to the"
+    override val termsAndConditions = "Terms & Conditions"
+    override val andConjunction = "and"
+    override val privacyPolicyLink = "Privacy Policy"
+    override val alreadyHaveAccount = "Already have an account?"
+    override val loginLink = "Login"
+    override val forgotPasswordTitle = "Reset Password"
+    override val forgotPasswordSubtitle = "Enter your registered email address and we will send you a password reset link."
+    override val sendResetLinkBtn = "Send Reset Link"
+    override val backToLoginBtn = "Back to Login"
+    override val resetLinkSentMsg = "Password reset email sent. Please check your inbox and spam folder."
+    override val verificationSentMsg = "Verification email sent. Please check your inbox."
+    override val verificationNotYetMsg = "Email is not verified yet. Please click the verification link in your inbox."
+    override val showPasswordDesc = "Show password"
+    override val hidePasswordDesc = "Hide password"
+    override val backButtonDesc = "Back"
+    override val passwordStrengthWeak = "Weak"
+    override val passwordStrengthMedium = "Medium"
+    override val passwordStrengthStrong = "Strong"
+    override val errNameRequired = "Please enter your full name (at least 2 characters)."
+    override val errEmailInvalid = "Please enter a valid email address."
+    override val errPhoneInvalid = "Please enter a valid phone number or leave it blank."
+    override val errPasswordWeak = "Password must be at least 8 characters and include letters and numbers."
+    override val errPasswordMismatch = "Passwords do not match."
+    override val errTermsRequired = "You must agree to the Terms & Conditions and Privacy Policy."
+    override val errWrongCredentials = "Incorrect email or password. Please check and try again."
+    override val errEmailInUse = "An account with this email address already exists."
+    override val errUserDisabled = "This account has been disabled. Contact Support for assistance."
+    override val errTooManyRequests = "Too many attempts. Please wait a moment and try again."
+    override val errNetwork = "Network connection unavailable. Check your internet and try again."
+    override val errProviderNotConfigured = "This sign-in provider is not enabled yet in Firebase Console."
+    override val errFacebookNotConfigured = "Facebook Login requires configuring your Meta App ID and Firebase Facebook provider (see README_SETUP.md)."
+    override val termsDialogBody = "Online Quiz is a skill-based educational assessment platform. By creating an account you agree to follow fair exam conduct, avoid automated scraping or answer-key tampering, and respect academic integrity. No paid wagering or gambling is permitted."
+    override val privacyDialogBody = "We collect your name, email, optional phone number, language preference, and quiz attempt records strictly to authenticate your account, sync exam progress, and publish verified results. Your data is protected by Firebase security rules and never sold."
+    override val filterPaidPacks = "Paid Packs (৳)"
+    override val paidPackLabel = "Paid Pack"
+    override val unlockedBadge = "Unlocked"
+    override val unlockPackTitle = "Unlock Educational Pack"
+    override val unlockPackBtn = "Unlock Pack"
+    override val unlockWithCoupon = "Redeem Pack Coupon"
+    override val unlockWithPoints = "Unlock with Learning Points"
+    override val gatewayStatusTitle = "Payment Gateway: Not Configured"
+    override val gatewayStatusBody = "Live Taka (৳) checkout via bKash, Nagad, SSLCommerz, or Google Play Billing requires merchant onboarding, adult/business verification, and backend webhook secrets. Until connected, paid educational packs can be unlocked via Admin-issued Coupons, Approved Access, or eligible Learning Points."
+    override val agreeRulesCheckbox = "I understand the exam rules, duration, and answer lock policy."
+    override val continueLearningTitle = "Continue Learning"
+    override val resumeBtn = "Resume"
+    override val newlyPublishedTitle = "Newly Published"
+    override val streakSummaryTitle = "Study Progress"
+    override val sunsetCoralTheme = "Sunset Coral"
+    override val accentColorTitle = "Accent Highlight"
+    override val notifPrefsTitle = "Notification Preferences"
+    override val notifExamsLabel = "Exam Reminders"
+    override val notifResultsLabel = "Published Results"
+    override val notifAnnouncementsLabel = "Announcements"
+    override val notifSupportLabel = "Support Replies"
+    override val quietHoursLabel = "Quiet Hours (10 PM – 7 AM)"
+    override val openOsNotifSettings = "Android Notification Settings"
+    override val changePasswordBtn = "Send Password Reset Email"
+    override val changePasswordSentMsg = "Password reset instructions sent to your email."
+    override val aboutLicensesBtn = "About & Open-Source Licenses"
+    override val aboutLicensesBody = "Online Quiz v2.0 — Native Kotlin & Jetpack Compose bilingual assessment platform backed by Firebase Cloud Functions & Firestore. Strictly educational (no cash deposits, withdrawals, or quiz wagering)."
+    override val connectedProvidersLabel = "Connected Sign-In Methods"
+    override val memberSinceLabel = "Member Since"
+    override val certificatesEarnedLabel = "Certificates"
+    override val learningPointsTitle = "Learning Points (Not Cash)"
+    override val learningPointsNotCashBadge = "Educational Only • Non-Cash"
+    override val availablePointsLabel = "Available Points"
+    override val totalEarnedLabel = "Total Earned"
+    override val totalRedeemedLabel = "Redeemed"
+    override val benefitsCatalogTitle = "Educational Benefits"
+    override val redeemBenefitBtn = "Redeem Benefit"
+    override val pointsLedgerTitle = "Learning Points History"
+    override val archiveBtn = "Archive"
+    override val learningBenefitsFilter = "Learning Benefits"
+    override val closeTicketBtn = "Mark Resolved"
+    override val reopenTicketBtn = "Reopen Ticket"
+    override val attachPdfOrImageBtn = "Attach Image / PDF"
+    override val shareCertificateBtn = "Share Result Certificate"
+    override val subjectAnalyticsTitle = "Subject Performance"
+    override val searchResultsHint = "Search results by title or code..."
+    override val filterPassed = "Passed"
+    override val filterFailed = "Needs Review"
+    override val sortNewest = "Newest"
+    override val sortPopular = "Questions"
+    override val sortDifficulty = "Difficulty"
+    override val scanQrBtn = "Scan QR"
+    override val qrScannerTitle = "Scan Quiz QR Code"
+    override val qrScannerHint = "Point your camera at a Quiz Sheet QR code or pick a QR image from your gallery."
+    override val scanFromGalleryBtn = "Scan from Gallery Image"
+    override val cameraPermissionDenied = "Camera permission is required for live QR scanning. You can grant access or scan a QR image from your gallery."
+    override val grantPermissionBtn = "Allow Camera"
+    override val qrNotFoundMsg = "No valid Online Quiz QR code detected in this image."
+    override val leaderboardTitle = "Leaderboard"
+    override val leaderboardEmpty = "No verified exam scores on this leaderboard yet."
+    override val rankLabel = "Rank"
+    override val allQuizzesFilter = "All Quizzes"
+    override val topPerformersSubtitle = "Privacy-safe student rankings based on best score and accuracy."
+    override val youBadge = "You"
+    override val recentSearchesTitle = "Recent Searches"
+    override val clearLabel = "Clear"
+    override val changeAvatarBtn = "Change Photo"
+    override val printCertificateBtn = "Print / Save PDF"
+    override val availableCouponsTitle = "Available Access Coupons"
+    override val applyCouponBtn = "Apply"
+    override val navWallet = "Wallet"
+    override val continueWithGithub = "Continue with GitHub"
+    override val githubShort = "GitHub"
+    override val walletHomeHello = "Hello"
+    override val yourWalletBalance = "Your Wallet Balance"
+    override val viewDetailsBtn = "View Details"
+    override val addMoneyBtn = "Add Money"
+    override val withdrawBtn = "Withdraw"
+    override val couponsQuickBtn = "Coupons"
+    override val playQuizEarnTitle = "Play Quiz"
+    override val playQuizEarnSubtitle = "Earn Points & Rewards"
+    override val walletDashboardTitle = "Wallet Dashboard"
+    override val availableBalanceLabel = "Available Balance"
+    override val verifiedBadgeLabel = "Verified"
+    override val addMoneyBalanceLabel = "Add Money Balance"
+    override val rewardBalanceLabel = "Reward Balance"
+    override val recentTransactionsTitle = "Recent Transactions"
+    override val choosePaymentMethod = "Choose Payment Method"
+    override val enterAmountLabel = "Enter Amount"
+    override val enterCustomAmountHint = "Enter Custom Amount"
+    override val proceedToPayBtn = "Proceed to Pay"
+    override val paymentTitle = "Payment"
+    override val sendMoneyToLabel = "Send Money to"
+    override val copyNumberBtn = "Copy Number"
+    override val copyAmountBtn = "Copy Amount"
+    override val transactionIdLabel = "Transaction ID (TrxID)"
+    override val trxIdHint = "e.g. 9FK7H6..."
+    override val pasteBtn = "Paste"
+    override val verifyPaymentBtn = "Verify Payment"
+    override val autoVerifyHint = "After payment, click verify. Your wallet will be updated automatically."
+    override val paymentSuccessTitle = "Payment Successful!"
+    override val addedToWalletMsg = "Added to Your Wallet"
+    override val newBalanceLabel = "New Balance"
+    override val backToWalletBtn = "Back to Wallet"
+    override val verifiedByFirebaseLabel = "Verified by Firebase"
+    override val depositPendingTitle = "Deposit Submitted"
+    override val depositPendingDesc = "Your TrxID is queued for admin review. You will be notified once verified."
+    override val withdrawMoneyTitle = "Withdraw Money"
+    override val minimumWithdrawLabel = "Minimum Withdraw"
+    override val requestWithdrawBtn = "Request Withdraw"
+    override val selectMethodTitle = "Select Method"
+    override val instantBadge = "Instant"
+    override val nextBtn = "Next"
+    override val savedPayoutMethodTitle = "Saved Payout Method & PIN"
+    override val accountNumberLabel = "Account Number"
+    override val withdrawPinLabel = "Withdrawal PIN (4–6 digits)"
+    override val currentPinLabel = "Current PIN (if changing)"
+    override val savePayoutPinBtn = "Save Payout Method & PIN"
+    override val confirmWithdrawalTitle = "Confirm Withdrawal"
+    override val methodLabel = "Method"
+    override val amountLabel = "Amount"
+    override val accountLabel = "Account"
+    override val withdrawProcessingNotice = "Request will be processed within 1-24 hours."
+    override val confirmRequestBtn = "Confirm Request"
+    override val withdrawalStatusTitle = "Withdrawal Status"
+    override val requestSubmittedTitle = "Request Submitted!"
+    override val requestSubmittedDesc = "Your withdrawal request has been successfully submitted."
+    override val trackStatusBtn = "Track Status"
+    override val payWithWalletBtn = "Pay with Wallet"
+    override val rewardPrizeLabel = "Pass & Win"
+    override val rewardWonLabel = "Reward Credited"
+    override val insufficientWalletBalance = "Insufficient wallet balance. Add money in the Wallet tab first."
+    override val walletDisabledNotice = "Wallet transactions are currently disabled by Admin."
+    override val copiedToClipboardMsg = "Copied to clipboard"
+    override val aiAutoQuizTitle = "AI Personalized Quiz"
+    override val aiAutoQuizSubtitle = "Unique Gemini AI questions generated per student"
+    override val generateAiQuizBtn = "Generate & Start AI Quiz"
+    override val quizTopicHint = "Topic (e.g. Physics Optics, BCS Math)"
+    override val generatingQuizLabel = "Generating unique AI quiz..."
+    override val adminPortalTitle = "Admin Portal"
+    override val adminPortalSubtitle = "Real-time management via Firebase & RTDB"
+    override val pendingDepositsTab = "Deposits"
+    override val pendingWithdrawalsTab = "Withdraws"
+    override val walletConfigTab = "Wallet Config"
+    override val addAdminByEmailLabel = "Grant Admin by Email"
+    override val grantAdminBtn = "Grant Admin"
+    override val backupSyncTab = "Backup"
+    override val connectBackupBtn = "Connect Backup"
+    override val disconnectBackupBtn = "Disconnect"
+    override val syncBackupNowBtn = "Sync Backup Now"
+    override val authSliderMaxWarning = "Auth login/register slider displays up to 3 active slides."
+    override val placementLabel = "Placement"
+    override val approveBtn = "Approve"
+    override val rejectBtn = "Reject"
+    override val addAutoPayBtn = "Add Auto-Pay TrxID"
+}
+
+object BanglaStrings : AppStrings {
+    override val appName = "অনলাইন কুইজ"
+    override val tagline = "শিখুন, অনুশীলন করুন এবং এগিয়ে যান"
+    override val navHome = "হোম"
+    override val navExplore = "বিষয়সমূহ"
+    override val navResults = "ফলাফল"
+    override val navNotifications = "নোটিশ"
+    override val navProfile = "প্রোফাইল"
+    override val welcomeTitle = "অনলাইন কুইজে স্বাগতম"
+    override val welcomeSubtitle = "দ্বিভাষিক পরীক্ষা, তাৎক্ষণিক বিশ্লেষণ এবং ব্যাখ্যাসহ উত্তর পর্যালোচনা।"
+    override val chooseLanguage = "আপনার ভাষা নির্বাচন করুন"
+    override val continueBtn = "এগিয়ে যান"
+    override val signInTitle = "আপনার অ্যাকাউন্টে সাইন ইন করুন"
+    override val signInSubtitle = "আপনার পরীক্ষার অগ্রগতি এবং ফলাফল নিরাপদে সংরক্ষণ করুন।"
+    override val signInWithGoogle = "গুগল দিয়ে সাইন ইন করুন"
+    override val emailAuthTitle = "ইমেইল ও পাসওয়ার্ড"
+    override val emailAuthNotConfigured = "কনফিগার করা হয়নি — সক্রিয় করতে Firebase কনসোলে Email/Password চালু করুন।"
+    override val facebookAuthTitle = "ফেসবুক লগইন"
+    override val facebookAuthNotConfigured = "কনফিগার করা হয়নি — Meta Developer App ও Firebase সেটআপ প্রয়োজন।"
+    override val verifyEmailTitle = "ইমেইল যাচাই করুন"
+    override val verifyEmailBody = "পরীক্ষায় অংশ নেওয়ার আগে অনুগ্রহ করে আপনার ইনবক্স থেকে ইমেইল যাচাই করুন।"
+    override val resendVerification = "পুনরায় যাচাইকরণ ইমেইল পাঠান"
+    override val iHaveVerified = "আমি যাচাই করেছি"
+    override val openEmailApp = "ইমেইল অ্যাপ খুলুন"
+    override val changeEmailSignOut = "সাইন আউট / অ্যাকাউন্ট পরিবর্তন"
+    override val accountBlockedTitle = "অ্যাকাউন্ট স্থগিত"
+    override val accountBlockedBody = "আপনার অ্যাকাউন্টটি সাময়িকভাবে স্থগিত করা হয়েছে। সহায়তার জন্য সাপোর্টে যোগাযোগ করুন।"
+    override val greetingHello = "স্বাগতম"
+    override val quickContinue = "চালিয়ে যান"
+    override val quickExplore = "অনুসন্ধান"
+    override val quickResults = "ফলাফল"
+    override val quickActivity = "কার্যক্রম"
+    override val subjectsTitle = "বিষয়সমূহ"
+    override val featuredQuizzes = "নির্বাচিত কুইজ"
+    override val recentQuizzes = "সাম্প্রতিক যুক্ত কুইজ"
+    override val upcomingExams = "আসন্ন পরীক্ষাসমূহ"
+    override val dailyChallenge = "দৈনিক অনুশীলন চ্যালেঞ্জ"
+    override val recentResult = "সর্বশেষ ফলাফল"
+    override val rewardsTitle = "শিক্ষাগত পুরস্কার"
+    override val announcementsTitle = "ঘোষণাসমূহ"
+    override val needHelpTitle = "পরীক্ষা সংক্রান্ত সহায়তা প্রয়োজন?"
+    override val openSupport = "সাপোর্ট চ্যাট খুলুন"
+    override val searchQuizzesHint = "বিষয় বা কুইজ খুঁজুন..."
+    override val filterAll = "সব"
+    override val filterFree = "ফ্রি"
+    override val filterApproved = "অনুমোদিত অ্যাক্সেস"
+    override val difficultyEasy = "সহজ"
+    override val difficultyMedium = "মাঝারি"
+    override val difficultyHard = "কঠিন"
+    override val quizDetails = "কুইজের বিবরণ"
+    override val rulesTitle = "পরীক্ষার নিয়ম ও নীতি"
+    override val durationLabel = "সময়কাল"
+    override val questionsLabel = "প্রশ্ন সংখ্যা"
+    override val marksLabel = "প্রতি প্রশ্নের নম্বর"
+    override val negativeMarksLabel = "নেগেটিভ মার্কিং"
+    override val attemptLimitLabel = "চেষ্টার সীমা"
+    override val answerPolicyLabel = "উত্তর সংরক্ষণ নীতি"
+    override val lockOnFirstSelectDesc = "প্রথম নির্বাচনে লক — একবার উত্তর দিলে তা সংরক্ষিত ও লক হয়ে যাবে।"
+    override val editableUntilSubmitDesc = "জমা দেওয়ার আগে পরিবর্তনযোগ্য — চূড়ান্ত জমার আগে উত্তর বদলানো যাবে।"
+    override val networkLossWarning = "সংযোগ বিচ্ছিন্ন হলেও সার্ভারের সময় চলতে থাকবে। সংরক্ষিত উত্তর নিরাপদ থাকবে।"
+    override val startQuizBtn = "পরীক্ষা শুরু করুন"
+    override val showQrCodeBtn = "QR / কোড দেখুন"
+    override val sheetCodeLabel = "শিট কোড"
+    override val lookupByCode = "কোড দিয়ে খুঁজুন"
+    override val enterSheetCode = "কুইজ শিট কোড লিখুন"
+    override val answerLockedNotice = "উত্তর সংরক্ষিত এবং লক করা হয়েছে"
+    override val answerEditableNotice = "চূড়ান্ত জমার আগে পরিবর্তনযোগ্য"
+    override val submitQuizBtn = "পরীক্ষা জমা দিন"
+    override val confirmSubmitTitle = "পরীক্ষা জমা দেবেন?"
+    override val confirmSubmitBody = "উত্তর না দেওয়া প্রশ্নগুলো স্কিপড হিসেবে গণ্য হবে। আপনি কি নিশ্চিত?"
+    override val exitExamTitle = "পরীক্ষা থেকে বের হবেন?"
+    override val exitExamBody = "সার্ভার টাইমার চলতে থাকবে। পূর্বে সংরক্ষিত উত্তর নিরাপদ রয়েছে।"
+    override val cancel = "বাতিল"
+    override val confirm = "নিশ্চিত করুন"
+    override val retry = "আবার চেষ্টা করুন"
+    override val loading = "লোড হচ্ছে..."
+    override val emptyTitle = "এখনো কিছু নেই"
+    override val emptySubtitle = "পরে আবার দেখুন অথবা ফিল্টার পরিবর্তন করুন।"
+    override val offlineBanner = "নেটওয়ার্ক সংযোগ বিচ্ছিন্ন। সর্বশেষ তথ্য দেখানো হচ্ছে।"
+    override val scoreLabel = "স্কোর"
+    override val correctLabel = "সঠিক"
+    override val incorrectLabel = "ভুল"
+    override val skippedLabel = "স্কিপড"
+    override val accuracyLabel = "সঠিকতা"
+    override val timeTakenLabel = "ব্যয়িত সময়"
+    override val passedLabel = "উত্তীর্ণ"
+    override val failedLabel = "পুনরায় অনুশীলন প্রয়োজন"
+    override val reviewAnswersBtn = "উত্তর পর্যালোচনা"
+    override val retakeBtn = "পুনরায় দিন"
+    override val backHomeBtn = "হোমে ফিরুন"
+    override val reportQuestionBtn = "প্রশ্ন রিপোর্ট করুন"
+    override val delayedReleaseNotice = "ব্যাখ্যাসহ উত্তর পরবর্তীতে নির্ধারিত সময়ে প্রকাশ করা হবে।"
+    override val totalAttempts = "মোট প্রচেষ্টা"
+    override val avgScore = "গড় স্কোর"
+    override val bestScore = "সর্বোচ্চ স্কোর"
+    override val completedExams = "সম্পন্ন পরীক্ষা"
+    override val activityTitle = "কার্যক্রম তালিকা"
+    override val notificationsTitle = "নোটিফিকেশন"
+    override val markAllRead = "সব পঠিত চিহ্নিত করুন"
+    override val enablePushBanner = "আসন্ন পরীক্ষা ও প্রকাশিত ফলাফলের তাৎক্ষণিক তথ্য পান।"
+    override val enablePushBtn = "পুশ নোটিফিকেশন চালু করুন"
+    override val walletTitle = "রিওয়ার্ডস ও লেজার"
+    override val walletNotice = "শুধুমাত্র স্পনসর/প্ল্যাটফর্ম অর্থায়িত শিক্ষাগত প্রণোদনা। কোনো এন্ট্রি ফি বা বাজি নেই।"
+    override val redeemCoupon = "কুপন রিডিম করুন"
+    override val couponCodeHint = "কুপন কোড লিখুন"
+    override val profileTitle = "প্রোফাইল ও অ্যাকাউন্ট"
+    override val editProfile = "প্রোফাইল সম্পাদনা"
+    override val displayNameLabel = "নাম"
+    override val phoneLabel = "ফোন নম্বর (ঐচ্ছিক)"
+    override val saveBtn = "সংরক্ষণ করুন"
+    override val settingsTitle = "সেটিংস"
+    override val themeTitle = "থিম নির্বাচন"
+    override val themeModeLabel = "ডিসপ্লে মোড"
+    override val languageLabel = "ভাষা / Language"
+    override val reduceMotionLabel = "অ্যানিমেশন কমান"
+    override val soundLabel = "শব্দ সংকেত"
+    override val hapticsLabel = "ভাইব্রেশন ফিডব্যাক"
+    override val textSizeLabel = "লেখার আকার"
+    override val exportDataBtn = "তথ্য এক্সপোর্ট অনুরোধ"
+    override val deleteAccountBtn = "অ্যাকাউন্ট মুছে ফেলার অনুরোধ"
+    override val deleteAccountConfirm = "এটি আপনার প্রোফাইল ও পরীক্ষার ইতিহাস স্থায়ীভাবে মুছে ফেলার অনুরোধ পাঠাবে।"
+    override val signOutBtn = "সাইন আউট"
+    override val supportTitle = "সহায়তা ও সাপোর্ট"
+    override val newTicketBtn = "নতুন সাপোর্ট টিকিট"
+    override val ticketSubjectHint = "সমস্যার সংক্ষিপ্ত বিবরণ লিখুন"
+    override val messageHint = "বার্তা লিখুন..."
+    override val attachFileBtn = "ছবি সংযুক্ত করুন"
+    override val sendBtn = "পাঠান"
+    override val faqTitle = "সাধারণ জিজ্ঞাসা"
+    override val termsTitle = "ব্যবহারের শর্তাবলী"
+    override val privacyTitle = "গোপনীয়তা নীতি"
+    override val educationalComplianceNote = "বিনামূল্যে ও দক্ষতা-ভিত্তিক শিক্ষা মূল্যায়ন প্ল্যাটফর্ম। কোনো অর্থ বাজি বা জুয়া নেই।"
+    override val brandOnline = "অনলাইন"
+    override val brandQuiz = "কুইজ"
+    override val mottoLearn = "শিখুন"
+    override val mottoPractice = "অনুশীলন"
+    override val mottoEarn = "অর্জন"
+    override val loginHeroSubtitle = "রোমাঞ্চকর কুইজের মাধ্যমে আপনার জ্ঞান যাচাই করুন!"
+    override val continueWithGoogle = "Google দিয়ে চালিয়ে যান"
+    override val continueWithFacebook = "Facebook দিয়ে চালিয়ে যান"
+    override val orDivider = "অথবা"
+    override val emailAddressHint = "ইমেইল"
+    override val passwordHint = "পাসওয়ার্ড"
+    override val confirmPasswordHint = "পাসওয়ার্ড নিশ্চিত করুন"
+    override val rememberMe = "মনে রাখুন"
+    override val forgotPasswordLink = "পাসওয়ার্ড ভুলে গেছেন?"
+    override val loginButton = "লগইন"
+    override val dontHaveAccount = "অ্যাকাউন্ট নেই?"
+    override val registerNowLink = "নতুন অ্যাকাউন্ট তৈরি করুন"
+    override val createAccountPrefix = "অ্যাকাউন্ট"
+    override val createAccountSuffix = "তৈরি করুন"
+    override val joinQuizRevolutionPrefix = "যোগ দিন"
+    override val joinQuizRevolutionHighlight = "কুইজ বিপ্লবে!"
+    override val fullNameHint = "নাম"
+    override val phoneOptionalHint = "ফোন নম্বর (ঐচ্ছিক)"
+    override val registerButton = "রেজিস্ট্রেশন"
+    override val orRegisterWith = "অথবা রেজিস্টার করুন"
+    override val googleShort = "Google"
+    override val facebookShort = "Facebook"
+    override val agreePrefix = "আমি সম্মত"
+    override val termsAndConditions = "শর্তাবলী"
+    override val andConjunction = "এবং"
+    override val privacyPolicyLink = "গোপনীয়তা নীতিতে"
+    override val alreadyHaveAccount = "ইতিমধ্যে অ্যাকাউন্ট আছে?"
+    override val loginLink = "লগইন"
+    override val forgotPasswordTitle = "পাসওয়ার্ড রিসেট"
+    override val forgotPasswordSubtitle = "আপনার নিবন্ধিত ইমেইল লিখুন, আমরা পাসওয়ার্ড রিসেট লিংক পাঠাব।"
+    override val sendResetLinkBtn = "রিসেট লিংক পাঠান"
+    override val backToLoginBtn = "লগইনে ফিরুন"
+    override val resetLinkSentMsg = "পাসওয়ার্ড রিসেট ইমেইল পাঠানো হয়েছে। অনুগ্রহ করে ইনবক্স বা স্প্যাম ফোল্ডার দেখুন।"
+    override val verificationSentMsg = "যাচাইকরণ ইমেইল পাঠানো হয়েছে। অনুগ্রহ করে ইনবক্স দেখুন।"
+    override val verificationNotYetMsg = "ইমেইল এখনো যাচাই হয়নি। ইনবক্সের লিংকে ক্লিক করে আবার চেষ্টা করুন।"
+    override val showPasswordDesc = "পাসওয়ার্ড দেখুন"
+    override val hidePasswordDesc = "পাসওয়ার্ড লুকান"
+    override val backButtonDesc = "পিছনে যান"
+    override val passwordStrengthWeak = "দুর্বল"
+    override val passwordStrengthMedium = "মাঝারি"
+    override val passwordStrengthStrong = "শক্তিশালী"
+    override val errNameRequired = "অনুগ্রহ করে আপনার পূর্ণ নাম লিখুন (কমপক্ষে ২ অক্ষর)।"
+    override val errEmailInvalid = "অনুগ্রহ করে একটি সঠিক ইমেইল ঠিকানা লিখুন।"
+    override val errPhoneInvalid = "সঠিক ফোন নম্বর লিখুন অথবা ঘরটি খালি রাখুন।"
+    override val errPasswordWeak = "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে এবং অক্ষর ও সংখ্যা থাকতে হবে।"
+    override val errPasswordMismatch = "পাসওয়ার্ড দুটি মিলছে না।"
+    override val errTermsRequired = "রেজিস্ট্রেশন করতে শর্তাবলী ও গোপনীয়তা নীতিতে সম্মত হতে হবে।"
+    override val errWrongCredentials = "ইমেইল বা পাসওয়ার্ড সঠিক নয়। অনুগ্রহ করে আবার চেষ্টা করুন।"
+    override val errEmailInUse = "এই ইমেইল ঠিকানায় ইতিমধ্যে একটি অ্যাকাউন্ট রয়েছে।"
+    override val errUserDisabled = "এই অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে। সহায়তার জন্য সাপোর্টে যোগাযোগ করুন।"
+    override val errTooManyRequests = "অনেকবার চেষ্টা করা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।"
+    override val errNetwork = "ইন্টারনেট সংযোগ নেই। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"
+    override val errProviderNotConfigured = "Firebase কনসোলে এই সাইন-ইন পদ্ধতি এখনো চালু করা হয়নি।"
+    override val errFacebookNotConfigured = "Facebook লগইনের জন্য Meta App ID ও Firebase Facebook প্রোভাইডার সেটআপ প্রয়োজন (README_SETUP.md দেখুন)।"
+    override val termsDialogBody = "অনলাইন কুইজ একটি দক্ষতা-ভিত্তিক শিক্ষা মূল্যায়ন প্ল্যাটফর্ম। অ্যাকাউন্ট তৈরি করে আপনি পরীক্ষার সততা বজায় রাখতে এবং নিয়ম মেনে চলতে সম্মত হচ্ছেন। এখানে কোনো অর্থ বাজি বা জুয়া নেই।"
+    override val privacyDialogBody = "আপনার নাম, ইমেইল, ঐচ্ছিক ফোন নম্বর, ভাষার পছন্দ এবং পরীক্ষার ফলাফল শুধুমাত্র অ্যাকাউন্ট যাচাই ও অগ্রগতি সংরক্ষণের জন্য ব্যবহৃত হয়। আপনার তথ্য Firebase নিরাপত্তা নিয়মে সুরক্ষিত।"
+    override val filterPaidPacks = "পেইড প্যাক (৳)"
+    override val paidPackLabel = "পেইড প্যাক"
+    override val unlockedBadge = "আনলকড"
+    override val unlockPackTitle = "পেইড স্টাডি প্যাক আনলক করুন"
+    override val unlockPackBtn = "প্যাক আনলক করুন"
+    override val unlockWithCoupon = "কুপন কোড দিয়ে আনলক"
+    override val unlockWithPoints = "লার্নিং পয়েন্ট দিয়ে আনলক"
+    override val gatewayStatusTitle = "পেমেন্ট গেটওয়ে: কনফিগার করা হয়নি"
+    override val gatewayStatusBody = "বিকাশ, নগদ, SSLCommerz বা Google Play Billing-এর মাধ্যমে সরাসরি টাকা (৳) পেমেন্ট চালু করতে মার্চেন্ট অনুমোদন, আইনি নথি ও সার্ভার সিক্রেট প্রয়োজন। গেটওয়ে যুক্ত না হওয়া পর্যন্ত অ্যাডমিন কুপন, অনুমোদিত অ্যাক্সেস বা যোগ্য লার্নিং পয়েন্টের মাধ্যমে পেইড প্যাক আনলক করা যাবে।"
+    override val agreeRulesCheckbox = "আমি পরীক্ষার নিয়মাবলী, সময়সীমা ও উত্তর লক নীতি বুঝতে পেরেছি।"
+    override val continueLearningTitle = "শেখা চালিয়ে যান"
+    override val resumeBtn = "পুনরায় শুরু"
+    override val newlyPublishedTitle = "নতুন প্রকাশিত"
+    override val streakSummaryTitle = "অধ্যয়নের অগ্রগতি"
+    override val sunsetCoralTheme = "সানসেট কোরাল"
+    override val accentColorTitle = "অ্যাকসেন্ট রঙ"
+    override val notifPrefsTitle = "নোটিফিকেশন পছন্দসমূহ"
+    override val notifExamsLabel = "পরীক্ষার রিমাইন্ডার"
+    override val notifResultsLabel = "ফলাফল প্রকাশ"
+    override val notifAnnouncementsLabel = "সাধারণ ঘোষণা"
+    override val notifSupportLabel = "সাপোর্ট উত্তর"
+    override val quietHoursLabel = "নীরব সময় (রাত ১০টা – সকাল ৭টা)"
+    override val openOsNotifSettings = "Android নোটিফিকেশন সেটিংস"
+    override val changePasswordBtn = "পাসওয়ার্ড রিসেট ইমেইল পাঠান"
+    override val changePasswordSentMsg = "আপনার ইমেইলে পাসওয়ার্ড রিসেটের নির্দেশনা পাঠানো হয়েছে।"
+    override val aboutLicensesBtn = "অ্যাপ পরিচিতি ও লাইসেন্স"
+    override val aboutLicensesBody = "অনলাইন কুইজ v2.0 — Kotlin ও Jetpack Compose-এ নির্মিত দ্বিভাষিক শিক্ষা মূল্যায়ন প্ল্যাটফর্ম। এটি সম্পূর্ণ শিক্ষামূলক (কোনো নগদ ডিপোজিট, উত্তোলন বা কুইজে বাজি নেই)।"
+    override val connectedProvidersLabel = "সংযুক্ত সাইন-ইন পদ্ধতি"
+    override val memberSinceLabel = "সদস্য হয়েছেন"
+    override val certificatesEarnedLabel = "সার্টিফিকেট"
+    override val learningPointsTitle = "লার্নিং পয়েন্ট (নগদ অর্থ নয়)"
+    override val learningPointsNotCashBadge = "শুধুমাত্র শিক্ষামূলক • নগদ নয়"
+    override val availablePointsLabel = "ব্যবহারযোগ্য পয়েন্ট"
+    override val totalEarnedLabel = "মোট অর্জিত"
+    override val totalRedeemedLabel = "রিডিমকৃত"
+    override val benefitsCatalogTitle = "শিক্ষামূলক সুবিধাসমূহ"
+    override val redeemBenefitBtn = "সুবিধা রিডিম করুন"
+    override val pointsLedgerTitle = "লার্নিং পয়েন্ট ইতিহাস"
+    override val archiveBtn = "আর্কাইভ"
+    override val learningBenefitsFilter = "শিক্ষাগত সুবিধা"
+    override val closeTicketBtn = "সমাধান হিসেবে চিহ্নিত করুন"
+    override val reopenTicketBtn = "টিকিট পুনরায় খুলুন"
+    override val attachPdfOrImageBtn = "ছবি / PDF সংযুক্ত করুন"
+    override val shareCertificateBtn = "ফলাফলের সার্টিফিকেট শেয়ার"
+    override val subjectAnalyticsTitle = "বিষয়ভিত্তিক দক্ষতা"
+    override val searchResultsHint = "নাম বা কোড দিয়ে ফলাফল খুঁজুন..."
+    override val filterPassed = "উত্তীর্ণ"
+    override val filterFailed = "পুনরালোচনা"
+    override val sortNewest = "নতুনতম"
+    override val sortPopular = "প্রশ্ন সংখ্যা"
+    override val sortDifficulty = "কঠিনতা"
+    override val scanQrBtn = "QR স্ক্যান"
+    override val qrScannerTitle = "কুইজ QR কোড স্ক্যান করুন"
+    override val qrScannerHint = "কুইজ শিটের QR কোডের দিকে ক্যামেরা ধরুন অথবা গ্যালারি থেকে QR ছবি বেছে নিন।"
+    override val scanFromGalleryBtn = "গ্যালারি ছবি থেকে স্ক্যান"
+    override val cameraPermissionDenied = "লাইভ QR স্ক্যানের জন্য ক্যামেরা অনুমতি প্রয়োজন। অনুমতি দিন অথবা গ্যালারি ছবি থেকে স্ক্যান করুন।"
+    override val grantPermissionBtn = "ক্যামেরা অনুমতি দিন"
+    override val qrNotFoundMsg = "এই ছবিতে কোনো বৈধ অনলাইন কুইজ QR কোড পাওয়া যায়নি।"
+    override val leaderboardTitle = "লিডারবোর্ড"
+    override val leaderboardEmpty = "এই লিডারবোর্ডে এখনো কোনো যাচাইকৃত ফলাফল নেই।"
+    override val rankLabel = "র‍্যাংক"
+    override val allQuizzesFilter = "সকল কুইজ"
+    override val topPerformersSubtitle = "সর্বোচ্চ স্কোর ও সঠিকতার ভিত্তিতে গোপনীয়তা-সুরক্ষিত র‍্যাংকিং।"
+    override val youBadge = "আপনি"
+    override val recentSearchesTitle = "সাম্প্রতিক অনুসন্ধান"
+    override val clearLabel = "মুছুন"
+    override val changeAvatarBtn = "ছবি পরিবর্তন"
+    override val printCertificateBtn = "প্রিন্ট / PDF সংরক্ষণ"
+    override val availableCouponsTitle = "উপলব্ধ অ্যাক্সেস কুপন"
+    override val applyCouponBtn = "প্রয়োগ করুন"
+    override val navWallet = "ওয়ালেট"
+    override val continueWithGithub = "GitHub দিয়ে চালিয়ে যান"
+    override val githubShort = "GitHub"
+    override val walletHomeHello = "হ্যালো"
+    override val yourWalletBalance = "আপনার ওয়ালেট ব্যালেন্স"
+    override val viewDetailsBtn = "বিস্তারিত দেখুন"
+    override val addMoneyBtn = "টাকা যোগ"
+    override val withdrawBtn = "উইথড্র"
+    override val couponsQuickBtn = "কুপন"
+    override val playQuizEarnTitle = "কুইজ খেলুন"
+    override val playQuizEarnSubtitle = "পয়েন্ট ও পুরস্কার জিতুন"
+    override val walletDashboardTitle = "ওয়ালেট ড্যাশবোর্ড"
+    override val availableBalanceLabel = "ব্যবহারযোগ্য ব্যালেন্স"
+    override val verifiedBadgeLabel = "যাচাইকৃত"
+    override val addMoneyBalanceLabel = "অ্যাড মানি ব্যালেন্স"
+    override val rewardBalanceLabel = "রিওয়ার্ড ব্যালেন্স"
+    override val recentTransactionsTitle = "সাম্প্রতিক লেনদেন"
+    override val choosePaymentMethod = "পেমেন্ট মাধ্যম বেছে নিন"
+    override val enterAmountLabel = "টাকার পরিমাণ লিখুন"
+    override val enterCustomAmountHint = "নিজের পরিমাণ লিখুন"
+    override val proceedToPayBtn = "পেমেন্টে এগিয়ে যান"
+    override val paymentTitle = "পেমেন্ট"
+    override val sendMoneyToLabel = "টাকা পাঠান এই নম্বরে"
+    override val copyNumberBtn = "নম্বর কপি"
+    override val copyAmountBtn = "পরিমাণ কপি"
+    override val transactionIdLabel = "ট্রানজ্যাকশন আইডি (TrxID)"
+    override val trxIdHint = "যেমন: 9FK7H6..."
+    override val pasteBtn = "পেস্ট"
+    override val verifyPaymentBtn = "পেমেন্ট যাচাই করুন"
+    override val autoVerifyHint = "পেমেন্টের পর যাচাই চাপুন। আপনার ওয়ালেট স্বয়ংক্রিয়ভাবে আপডেট হবে।"
+    override val paymentSuccessTitle = "পেমেন্ট সফল হয়েছে!"
+    override val addedToWalletMsg = "আপনার ওয়ালেটে যোগ হয়েছে"
+    override val newBalanceLabel = "নতুন ব্যালেন্স"
+    override val backToWalletBtn = "ওয়ালেটে ফিরুন"
+    override val verifiedByFirebaseLabel = "Firebase দ্বারা যাচাইকৃত"
+    override val depositPendingTitle = "ডিপোজিট জমা হয়েছে"
+    override val depositPendingDesc = "আপনার TrxID অ্যাডমিন যাচাইয়ের জন্য পাঠানো হয়েছে। যাচাই হলে সাথে সাথে নোটিফিকেশন পাবেন।"
+    override val withdrawMoneyTitle = "টাকা উত্তোলন"
+    override val minimumWithdrawLabel = "সর্বনিম্ন উইথড্র"
+    override val requestWithdrawBtn = "উইথড্র অনুরোধ"
+    override val selectMethodTitle = "মাধ্যম নির্বাচন"
+    override val instantBadge = "তাৎক্ষণিক"
+    override val nextBtn = "পরবর্তী"
+    override val savedPayoutMethodTitle = "সংরক্ষিত অ্যাকাউন্ট ও পিন"
+    override val accountNumberLabel = "অ্যাকাউন্ট নম্বর"
+    override val withdrawPinLabel = "উইথড্র পিন (৪–৬ সংখ্যা)"
+    override val currentPinLabel = "বর্তমান পিন (পরিবর্তন করলে)"
+    override val savePayoutPinBtn = "অ্যাকাউন্ট ও পিন সংরক্ষণ"
+    override val confirmWithdrawalTitle = "উইথড্র নিশ্চিত করুন"
+    override val methodLabel = "মাধ্যম"
+    override val amountLabel = "পরিমাণ"
+    override val accountLabel = "অ্যাকাউন্ট"
+    override val withdrawProcessingNotice = "অনুরোধ ১–২৪ ঘণ্টার মধ্যে সম্পন্ন করা হবে।"
+    override val confirmRequestBtn = "অনুরোধ নিশ্চিত করুন"
+    override val withdrawalStatusTitle = "উইথড্র অবস্থা"
+    override val requestSubmittedTitle = "অনুরোধ জমা হয়েছে!"
+    override val requestSubmittedDesc = "আপনার উইথড্র অনুরোধ সফলভাবে জমা হয়েছে।"
+    override val trackStatusBtn = "অবস্থা দেখুন"
+    override val payWithWalletBtn = "ওয়ালেট থেকে পরিশোধ"
+    override val rewardPrizeLabel = "পাস করলে পুরস্কার"
+    override val rewardWonLabel = "পুরস্কার যোগ হয়েছে"
+    override val insufficientWalletBalance = "ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই। আগে ওয়ালেটে টাকা যোগ করুন।"
+    override val walletDisabledNotice = "ওয়ালেট লেনদেন বর্তমানে অ্যাডমিন দ্বারা বন্ধ আছে।"
+    override val copiedToClipboardMsg = "ক্লিপবোর্ডে কপি হয়েছে"
+    override val aiAutoQuizTitle = "এআই ব্যক্তিগত কুইজ"
+    override val aiAutoQuizSubtitle = "প্রতি শিক্ষার্থীর জন্য আলাদা Gemini AI প্রশ্ন"
+    override val generateAiQuizBtn = "এআই কুইজ তৈরি ও শুরু"
+    override val quizTopicHint = "টপিক লিখুন (যেমন: পদার্থবিজ্ঞান, বিসিএস গণিত)"
+    override val generatingQuizLabel = "আপনার জন্য ইউনিক কুইজ তৈরি হচ্ছে..."
+    override val adminPortalTitle = "অ্যাডমিন পোর্টাল"
+    override val adminPortalSubtitle = "Firebase ও RTDB দিয়ে রিয়েল-টাইম পরিচালনা"
+    override val pendingDepositsTab = "ডিপোজিট"
+    override val pendingWithdrawalsTab = "উইথড্র"
+    override val walletConfigTab = "ওয়ালেট সেটিংস"
+    override val addAdminByEmailLabel = "ইমেইল দিয়ে অ্যাডমিন যুক্ত"
+    override val grantAdminBtn = "অ্যাডমিন দিন"
+    override val backupSyncTab = "ব্যাকআপ"
+    override val connectBackupBtn = "ব্যাকআপ সংযুক্ত"
+    override val disconnectBackupBtn = "বিচ্ছিন্ন"
+    override val syncBackupNowBtn = "এখনই সিংক করুন"
+    override val authSliderMaxWarning = "লগইন/রেজিস্ট্রেশন স্লাইডারে সর্বোচ্চ ৩টি স্লাইড দেখানো হয়।"
+    override val placementLabel = "অবস্থান"
+    override val approveBtn = "অনুমোদন"
+    override val rejectBtn = "বাতিল"
+    override val addAutoPayBtn = "অটো-পে TrxID যোগ"
+}

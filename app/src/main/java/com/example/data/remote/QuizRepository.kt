@@ -1,0 +1,876 @@
+package com.example.data.remote
+
+import android.content.Context
+import android.net.Uri
+import com.example.R
+import com.example.core.common.OperationType
+import com.example.core.common.handleFirestoreError
+import android.util.Base64
+import com.example.data.model.ActivityItem
+import com.example.data.model.AnswerReviewItem
+import com.example.data.model.AppPublicConfig
+import com.example.data.model.AutoPaymentRecord
+import com.example.data.model.BannerItem
+import com.example.data.model.CategoryItem
+import com.example.data.model.DepositRequest
+import com.example.data.model.EducationalBenefit
+import com.example.data.model.GlobalAnnouncement
+import com.example.data.model.IntegrationStatusItem
+import com.example.data.model.LearningPointsAccount
+import com.example.data.model.LearningPointsLedgerEntry
+import com.example.data.model.NotificationItem
+import com.example.data.model.PackUnlockItem
+import com.example.data.model.PublicCouponItem
+import com.example.data.model.QuizResponse
+import com.example.data.model.QuizResult
+import com.example.data.model.QuizSession
+import com.example.data.model.QuizSheet
+import com.example.data.model.RewardLedgerEntry
+import com.example.data.model.SubjectItem
+import com.example.data.model.SupportMessage
+import com.example.data.model.SupportTicket
+import com.example.data.model.SystemBackupItem
+import com.example.data.model.UserPreferencesDoc
+import com.example.data.model.UserProfile
+import com.example.data.model.WalletAccount
+import com.example.data.model.WalletConfig
+import com.example.data.model.WalletTransaction
+import com.example.data.model.WithdrawalRequest
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.snapshots
+import com.google.firebase.storage.FirebaseStorage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+
+class QuizRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val storage: FirebaseStorage = FirebaseStorage.getInstance()
+) {
+    constructor(context: Context) : this(
+        db = FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("User must be signed in before accessing Firestore.")
+
+    // --- User Profile & Preferences ---
+
+    suspend fun ensureUserProfile(
+        preferredLanguage: String,
+        fullNameOverride: String? = null,
+        phoneOverride: String? = null,
+        authProvider: String? = null
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/${user.uid}"
+        val resolvedProvider = authProvider ?: when {
+            user.providerData.any { it.providerId == "google.com" } -> "google"
+            user.providerData.any { it.providerId == "facebook.com" } -> "facebook"
+            user.providerData.any { it.providerId == "github.com" } -> "github"
+            else -> "email"
+        }
+        val cleanName = fullNameOverride?.trim()?.takeIf { it.isNotBlank() }
+            ?: user.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: "Student"
+        val cleanPhone = phoneOverride?.trim()?.takeIf { it.isNotBlank() }
+        val lang = if (preferredLanguage == "bn") "bn" else "en"
+        return try {
+            val docRef = db.collection("users").document(user.uid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                val payload = mutableMapOf<String, Any>(
+                    "userId" to user.uid,
+                    "uid" to user.uid,
+                    "displayName" to cleanName.take(80),
+                    "fullName" to cleanName.take(80),
+                    "email" to (user.email ?: ""),
+                    "authProvider" to resolvedProvider,
+                    "role" to "user",
+                    "accountStatus" to "active",
+                    "preferredLanguage" to lang,
+                    "status" to "active",
+                    "fcmOptIn" to false,
+                    "smsOptIn" to false,
+                    "emailVerified" to user.isEmailVerified,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                user.photoUrl?.toString()?.takeIf { it.isNotBlank() }?.let { url ->
+                    payload["photoUrl"] = url.take(500)
+                    payload["photoURL"] = url.take(500)
+                }
+                cleanPhone?.let { phone ->
+                    payload["phone"] = phone.take(30)
+                    payload["phoneNumber"] = phone.take(30)
+                }
+                docRef.set(payload).await()
+            } else {
+                val updates = mutableMapOf<String, Any>(
+                    "emailVerified" to user.isEmailVerified,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!fullNameOverride.isNullOrBlank()) {
+                    updates["displayName"] = cleanName.take(80)
+                    updates["fullName"] = cleanName.take(80)
+                }
+                if (cleanPhone != null) {
+                    updates["phone"] = cleanPhone.take(30)
+                    updates["phoneNumber"] = cleanPhone.take(30)
+                }
+                docRef.update(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        if (userId.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        emitAll(
+            db.collection("users").document(userId)
+                .snapshots()
+                .map { it.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        )
+    }
+
+    suspend fun updateUserProfile(
+        displayName: String,
+        phone: String?,
+        preferredLanguage: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanName = displayName.trim().take(80)
+        require(cleanName.isNotEmpty()) { "Display name cannot be empty" }
+        val path = "users/$uid"
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "displayName" to cleanName,
+                "fullName" to cleanName,
+                "preferredLanguage" to if (preferredLanguage == "bn") "bn" else "en",
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!phone.isNullOrBlank()) {
+                val cleanPhone = phone.trim().take(30)
+                updates["phone"] = cleanPhone
+                updates["phoneNumber"] = cleanPhone
+            }
+            db.collection("users").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncUserPreferences(prefs: UserPreferencesDoc): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "user_preferences/$uid"
+        return try {
+            val payload = mapOf(
+                "userId" to uid,
+                "themeId" to prefs.themeId,
+                "themeMode" to prefs.themeMode,
+                "language" to prefs.language,
+                "soundEnabled" to prefs.soundEnabled,
+                "hapticsEnabled" to prefs.hapticsEnabled,
+                "reduceMotion" to prefs.reduceMotion,
+                "textScale" to prefs.textScale.coerceIn(0.85, 1.4),
+                "notifyExams" to prefs.notifyExams,
+                "notifyResults" to prefs.notifyResults,
+                "notifyAnnouncements" to prefs.notifyAnnouncements,
+                "notifySupport" to prefs.notifySupport,
+                "accentPreset" to prefs.accentPreset,
+                "quietHoursEnabled" to prefs.quietHoursEnabled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("user_preferences").document(uid).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Public App Config, Banners, Subjects, Quiz Sheets ---
+
+    fun observePublicConfig(): Flow<AppPublicConfig?> =
+        db.collection("app_config").document("public_settings")
+            .snapshots()
+            .map { it.toObject(AppPublicConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+
+    fun observeAuthBanners(): Flow<List<BannerItem>> =
+        db.collection("banners")
+            .whereEqualTo("active", true)
+            .whereEqualTo("placement", "auth")
+            .limit(3)
+            .snapshots()
+            .map { snap ->
+                val nowSeconds = Timestamp.now().seconds
+                snap.toObjects(BannerItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { banner ->
+                        val afterStart = banner.startAt == null || banner.startAt.seconds <= nowSeconds
+                        val beforeEnd = banner.endAt == null || banner.endAt.seconds >= nowSeconds
+                        afterStart && beforeEnd
+                    }
+                    .sortedBy { it.order }
+                    .take(3)
+            }
+
+    fun observeActiveBanners(): Flow<List<BannerItem>> =
+        db.collection("banners")
+            .whereEqualTo("active", true)
+            .snapshots()
+            .map { snap ->
+                val nowSeconds = Timestamp.now().seconds
+                snap.toObjects(BannerItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { banner ->
+                        val afterStart = banner.startAt == null || banner.startAt.seconds <= nowSeconds
+                        val beforeEnd = banner.endAt == null || banner.endAt.seconds >= nowSeconds
+                        val isHome = banner.placement != "auth"
+                        afterStart && beforeEnd && isHome
+                    }
+                    .sortedBy { it.order }
+            }
+
+    fun observeSubjects(): Flow<List<SubjectItem>> =
+        db.collection("subjects")
+            .whereEqualTo("archived", false)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(SubjectItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.order }
+            }
+
+    fun observeCategories(): Flow<List<CategoryItem>> =
+        db.collection("categories")
+            .whereEqualTo("archived", false)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(CategoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.order }
+            }
+
+    fun observeQuizSheets(): Flow<List<QuizSheet>> =
+        db.collection("quiz_sheets")
+            .whereIn("status", listOf("published", "scheduled", "closed"))
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuizSheet::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observePackUnlocks(userId: String): Flow<List<PackUnlockItem>> =
+        db.collection("pack_unlocks")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(PackUnlockItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { it.active }
+            }
+
+    // --- Sessions, Responses, Results, Answer Reviews ---
+
+    fun observeUserSessions(userId: String): Flow<List<QuizSession>> =
+        db.collection("quiz_sessions")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuizSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeSession(sessionId: String): Flow<QuizSession?> =
+        db.collection("quiz_sessions").document(sessionId)
+            .snapshots()
+            .map { it.toObject(QuizSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+
+    fun observeSessionResponses(sessionId: String, userId: String): Flow<List<QuizResponse>> =
+        db.collection("quiz_sessions").document(sessionId)
+            .collection("responses")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuizResponse::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+
+    fun observeUserResults(userId: String): Flow<List<QuizResult>> =
+        db.collection("quiz_results")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuizResult::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeResultReviews(resultId: String, userId: String): Flow<List<AnswerReviewItem>> =
+        db.collection("quiz_results").document(resultId)
+            .collection("reviews")
+            .whereEqualTo("userId", userId)
+            .whereEqualTo("answersReleased", true)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(AnswerReviewItem::class.java)
+                    .sortedBy { it.order }
+            }
+
+    suspend fun reportQuestion(
+        questionId: String,
+        sheetId: String,
+        sessionId: String,
+        reason: String
+    ): Result<Unit> {
+        val cleanReason = reason.trim().take(500)
+        require(cleanReason.length >= 3) { "Reason must be at least 3 characters" }
+        var path = "question_reports"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("question_reports").document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "questionId" to questionId,
+                    "sheetId" to sheetId,
+                    "sessionId" to sessionId,
+                    "reason" to cleanReason,
+                    "status" to "open",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Activity & Notifications ---
+
+    fun observeActivity(userId: String): Flow<List<ActivityItem>> =
+        db.collection("user_activity").document(userId)
+            .collection("items")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(ActivityItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeUserNotifications(userId: String): Flow<List<NotificationItem>> =
+        db.collection("user_notifications").document(userId)
+            .collection("items")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(NotificationItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { !it.archived }
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeGlobalAnnouncements(): Flow<List<GlobalAnnouncement>> =
+        db.collection("notifications")
+            .whereEqualTo("status", "sent")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(GlobalAnnouncement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    suspend fun markNotificationRead(notificationId: String): Result<Unit> {
+        var path = "user_notifications"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("user_notifications").document(uid)
+                .collection("items").document(notificationId)
+            path = docRef.path
+            docRef.update(
+                mapOf(
+                    "read" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markAllNotificationsRead(ids: List<String>): Result<Unit> {
+        var path = "user_notifications"
+        return try {
+            val uid = requireUserId()
+            val batch = db.batch()
+            ids.forEach { id ->
+                val ref = db.collection("user_notifications").document(uid)
+                    .collection("items").document(id)
+                path = ref.path
+                batch.update(ref, mapOf("read" to true, "updatedAt" to FieldValue.serverTimestamp()))
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun archiveNotification(notificationId: String): Result<Unit> {
+        var path = "user_notifications"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("user_notifications").document(uid)
+                .collection("items").document(notificationId)
+            path = docRef.path
+            docRef.update(
+                mapOf(
+                    "read" to true,
+                    "archived" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Support Tickets & Messages ---
+
+    fun observeSupportTickets(userId: String): Flow<List<SupportTicket>> =
+        db.collection("support_tickets")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(SupportTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeSupportMessages(ticketId: String, userId: String): Flow<List<SupportMessage>> =
+        db.collection("support_tickets").document(ticketId)
+            .collection("messages")
+            .whereEqualTo("userId", userId)
+            .whereEqualTo("internalNote", false)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(SupportMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    suspend fun createSupportTicket(
+        subject: String,
+        category: String,
+        priority: String,
+        initialMessage: String
+    ): Result<String> {
+        val cleanSubject = subject.trim().take(160)
+        val cleanText = initialMessage.trim().take(2000)
+        require(cleanSubject.length >= 2) { "Subject too short" }
+        require(cleanText.isNotEmpty()) { "Message cannot be empty" }
+        var path = "support_tickets"
+        return try {
+            val uid = requireUserId()
+            val ticketRef = db.collection("support_tickets").document()
+            path = ticketRef.path
+            val msgRef = ticketRef.collection("messages").document()
+            val batch = db.batch()
+            batch.set(
+                ticketRef,
+                mapOf(
+                    "userId" to uid,
+                    "subject" to cleanSubject,
+                    "category" to category.take(60),
+                    "priority" to if (priority in listOf("low", "normal", "high")) priority else "normal",
+                    "status" to "open",
+                    "lastMessagePreview" to cleanText.take(280),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                msgRef,
+                mapOf(
+                    "ticketId" to ticketRef.id,
+                    "userId" to uid,
+                    "senderId" to uid,
+                    "senderRole" to "user",
+                    "text" to cleanText,
+                    "internalNote" to false,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(ticketRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendSupportMessage(
+        ticketId: String,
+        text: String,
+        attachmentUrl: String? = null,
+        attachmentName: String? = null
+    ): Result<Unit> {
+        val cleanText = text.trim().take(2000)
+        require(cleanText.isNotEmpty()) { "Message cannot be empty" }
+        var path = "support_tickets/$ticketId/messages"
+        return try {
+            val uid = requireUserId()
+            val ticketRef = db.collection("support_tickets").document(ticketId)
+            val msgRef = ticketRef.collection("messages").document()
+            path = msgRef.path
+            val msgMap = mutableMapOf<String, Any>(
+                "ticketId" to ticketId,
+                "userId" to uid,
+                "senderId" to uid,
+                "senderRole" to "user",
+                "text" to cleanText,
+                "internalNote" to false,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (!attachmentUrl.isNullOrBlank()) msgMap["attachmentUrl"] = attachmentUrl.take(1000)
+            if (!attachmentName.isNullOrBlank()) msgMap["attachmentName"] = attachmentName.take(200)
+
+            val batch = db.batch()
+            batch.set(msgRef, msgMap)
+            batch.update(
+                ticketRef,
+                mapOf(
+                    "lastMessagePreview" to cleanText.take(280),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSupportTicketStatus(ticketId: String, nextStatus: String): Result<Unit> {
+        val allowed = if (nextStatus == "resolved") "resolved" else "open"
+        var path = "support_tickets/$ticketId"
+        return try {
+            requireUserId()
+            db.collection("support_tickets").document(ticketId).update(
+                mapOf(
+                    "status" to allowed,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadSupportAttachment(
+        context: Context,
+        ticketId: String,
+        uri: Uri,
+        onProgress: (Float) -> Unit = {}
+    ): Result<Pair<String, String>> {
+        return try {
+            val uid = requireUserId()
+            val resolver = context.contentResolver
+            val mimeType = resolver.getType(uri) ?: "image/jpeg"
+            require(mimeType.startsWith("image/") || mimeType == "application/pdf") {
+                "Unsupported file type: $mimeType"
+            }
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Could not read selected file")
+            require(bytes.size <= 5 * 1024 * 1024) { "Attachment exceeds 5 MB limit" }
+
+            val ext = if (mimeType == "application/pdf") "pdf" else "jpg"
+            val fileName = "att_${UUID.randomUUID().toString().take(8)}.$ext"
+            val ref = storage.reference.child("support_attachments/$uid/$ticketId/$fileName")
+            val task = ref.putBytes(bytes)
+            task.addOnProgressListener { snap ->
+                val total = snap.totalByteCount.coerceAtLeast(1L)
+                onProgress((snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+            }
+            task.await()
+            val url = ref.downloadUrl.await().toString()
+            Result.success(url to fileName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- Optional Rewards & Learning Points Ledger (Feature-Flagged, Non-Cash) ---
+
+    fun observeRewardLedger(userId: String): Flow<List<RewardLedgerEntry>> =
+        db.collection("reward_ledger")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(RewardLedgerEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeLearningPointsAccount(userId: String): Flow<LearningPointsAccount?> =
+        db.collection("learning_points_accounts").document(userId)
+            .snapshots()
+            .map { it.toObject(LearningPointsAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+
+    fun observeLearningPointsLedger(userId: String): Flow<List<LearningPointsLedgerEntry>> =
+        db.collection("learning_points_ledger")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(LearningPointsLedgerEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeEducationalBenefits(): Flow<List<EducationalBenefit>> =
+        db.collection("educational_benefits")
+            .whereEqualTo("active", true)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(EducationalBenefit::class.java)
+                    .sortedBy { it.pointsCost }
+            }
+
+    fun observeActiveCoupons(): Flow<List<PublicCouponItem>> =
+        db.collection("coupons")
+            .whereEqualTo("active", true)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(PublicCouponItem::class.java)
+                    .filter { coupon -> coupon.maxUses <= 0L || coupon.usedCount < coupon.maxUses }
+                    .sortedBy { it.code }
+            }
+
+    suspend fun uploadProfileAvatar(
+        context: Context,
+        uri: Uri,
+        functionsRepository: FunctionsRepository? = null
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            val resolver = context.contentResolver
+            val mimeType = resolver.getType(uri) ?: "image/jpeg"
+            require(mimeType.startsWith("image/")) { "Please select an image file" }
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Could not read selected image")
+            require(bytes.size <= 3 * 1024 * 1024) { "Avatar image must be 3 MB or smaller" }
+
+            // Try ImgBB server proxy first when configured; fall back cleanly to Firebase Storage
+            if (functionsRepository != null) {
+                val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val imgBbResult = functionsRepository.uploadUserAvatarImageBB(base64)
+                if (imgBbResult.isSuccess) {
+                    return imgBbResult
+                }
+            }
+
+            val ext = when {
+                mimeType.contains("png", ignoreCase = true) -> "png"
+                mimeType.contains("webp", ignoreCase = true) -> "webp"
+                else -> "jpg"
+            }
+            val ref = storage.reference.child("profile_avatars/$uid/avatar.$ext")
+            ref.putBytes(bytes).await()
+            val url = ref.downloadUrl.await().toString()
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "photoUrl" to url,
+                    "photoURL" to url,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    // --- Wallet, Deposit & Withdrawal Streams ---
+
+    fun observeWalletConfig(): Flow<WalletConfig> =
+        db.collection("app_config").document("wallet_settings")
+            .snapshots()
+            .map { snap ->
+                snap.toObject(WalletConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: WalletConfig()
+            }
+
+    fun observeWalletAccount(userId: String): Flow<WalletAccount> =
+        db.collection("wallet_accounts").document(userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObject(WalletAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: WalletAccount(id = userId, userId = userId)
+            }
+
+    fun observeWalletTransactions(userId: String): Flow<List<WalletTransaction>> =
+        db.collection("wallet_transactions")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(WalletTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeDepositRequests(userId: String): Flow<List<DepositRequest>> =
+        db.collection("deposit_requests")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(DepositRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeWithdrawalRequests(userId: String): Flow<List<WithdrawalRequest>> =
+        db.collection("withdrawal_requests")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(WithdrawalRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    // --- Admin Portal Streams & Banner CRUD ---
+
+    fun observeAllBannersAdmin(): Flow<List<BannerItem>> =
+        db.collection("banners")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(BannerItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.order }
+            }
+
+    fun observeAllDepositRequestsAdmin(): Flow<List<DepositRequest>> =
+        db.collection("deposit_requests")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(DepositRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeAllWithdrawalRequestsAdmin(): Flow<List<WithdrawalRequest>> =
+        db.collection("withdrawal_requests")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(WithdrawalRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeAutoPaymentRecordsAdmin(): Flow<List<AutoPaymentRecord>> =
+        db.collection("auto_payment_records")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(AutoPaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeSystemBackupsAdmin(): Flow<List<SystemBackupItem>> =
+        db.collection("system_backups")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(SystemBackupItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.syncedAtMs }
+            }
+
+    fun observeIntegrationStatusesAdmin(): Flow<List<IntegrationStatusItem>> =
+        db.collection("integration_status")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(IntegrationStatusItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+
+    suspend fun createBanner(
+        titleEn: String,
+        titleBn: String,
+        subtitleEn: String,
+        subtitleBn: String,
+        imageUrl: String,
+        placement: String,
+        order: Long = 1L,
+        deepLink: String = ""
+    ): Result<Unit> {
+        return try {
+            db.collection("banners").add(
+                mapOf(
+                    "titleEn" to titleEn.trim(),
+                    "titleBn" to titleBn.trim().ifBlank { titleEn.trim() },
+                    "subtitleEn" to subtitleEn.trim(),
+                    "subtitleBn" to subtitleBn.trim().ifBlank { subtitleEn.trim() },
+                    "imageUrl" to imageUrl.trim(),
+                    "deepLink" to deepLink.trim(),
+                    "placement" to if (placement == "auth") "auth" else "home",
+                    "order" to order,
+                    "language" to "all",
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBanner(bannerId: String): Result<Unit> {
+        return try {
+            db.collection("banners").document(bannerId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}

@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">Online Quiz</string>
+    <string name="app_tagline">Learn, Practice &amp; Excel</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_results">Results</string>
+    <string name="nav_notifications">Notices</string>
+    <string name="nav_profile">Profile</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="not_configured_provider">Not configured in Firebase Console</string>
+    <string name="notification_channel_id">online_quiz_updates</string>
+    <string name="notification_channel_name">Exams &amp; Results</string>
+    <string name="notification_channel_desc">Exam reminders, published results, and important announcements</string>
+    <!-- Replace with your real Meta Developer App ID & Client Token to activate Facebook Login -->
+    <string name="facebook_app_id" translatable="false">YOUR_FACEBOOK_APP_ID</string>
+    <string name="fb_login_protocol_scheme" translatable="false">fbYOUR_FACEBOOK_APP_ID</string>
+    <string name="facebook_client_token" translatable="false">YOUR_FACEBOOK_CLIENT_TOKEN</string>
+    <string name="auth_login">Login</string>
+    <string name="auth_register">Register</string>
+    <string name="auth_forgot_password">Forgot Password?</string>
+</resources>

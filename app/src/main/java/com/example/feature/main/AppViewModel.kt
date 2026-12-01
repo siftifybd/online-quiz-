@@ -1,0 +1,721 @@
+package com.example.feature.main
+
+import android.content.Context
+import android.net.Uri
+import android.util.Base64
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.common.UiState
+import com.example.core.common.asUiState
+import com.example.data.model.ActivityItem
+import com.example.data.model.AppPublicConfig
+import com.example.data.model.AutoPaymentRecord
+import com.example.data.model.BannerItem
+import com.example.data.model.CategoryItem
+import com.example.data.model.DepositRequest
+import com.example.data.model.EducationalBenefit
+import com.example.data.model.GlobalAnnouncement
+import com.example.data.model.IntegrationStatusItem
+import com.example.data.model.LeaderboardEntry
+import com.example.data.model.LearningPointsAccount
+import com.example.data.model.LearningPointsLedgerEntry
+import com.example.data.model.NotificationItem
+import com.example.data.model.PackUnlockItem
+import com.example.data.model.PublicCouponItem
+import com.example.data.model.QuizResult
+import com.example.data.model.QuizSession
+import com.example.data.model.QuizSheet
+import com.example.data.model.RewardLedgerEntry
+import com.example.data.model.SubjectItem
+import com.example.data.model.SupportMessage
+import com.example.data.model.SupportTicket
+import com.example.data.model.SystemBackupItem
+import com.example.data.model.UserPreferencesDoc
+import com.example.data.model.UserProfile
+import com.example.data.model.WalletAccount
+import com.example.data.model.WalletConfig
+import com.example.data.model.WalletTransaction
+import com.example.data.model.WithdrawalRequest
+import com.example.data.remote.CreatedSessionResult
+import com.example.data.remote.DepositSubmissionResult
+import com.example.data.remote.FunctionsRepository
+import com.example.data.remote.QuizRepository
+import com.example.data.remote.RealtimeDatabaseManager
+import com.example.data.remote.WithdrawSubmissionResult
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppViewModel(
+    private val repository: QuizRepository,
+    private val functionsRepository: FunctionsRepository,
+    private val currentUserId: String,
+    initialLanguageCode: String
+) : ViewModel() {
+
+    init {
+        viewModelScope.launch {
+            repository.ensureUserProfile(initialLanguageCode)
+            functionsRepository.getWalletDashboard()
+        }
+    }
+
+    val userProfile: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
+        .asUiState(TAG, "Failed to load user profile")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    private val rtdbAdminFlow = runCatching {
+        RealtimeDatabaseManager.observeIsAdmin(currentUserId)
+    }.getOrElse { flowOf(false) }
+
+    val isAdmin: StateFlow<Boolean> = combine(rtdbAdminFlow, userProfile) { rtdbFlag, profileState ->
+        val profile = (profileState as? UiState.Success)?.data
+        val roleIsStaff = profile?.role in setOf("admin", "super_admin", "quiz_editor")
+        val isBootstrap = profile?.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true)
+        rtdbFlag || roleIsStaff || isBootstrap
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    val publicConfig: StateFlow<AppPublicConfig?> = repository.observePublicConfig()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    val banners: StateFlow<List<BannerItem>> = repository.observeActiveBanners()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val subjects: StateFlow<UiState<List<SubjectItem>>> = repository.observeSubjects()
+        .asUiState(TAG, "Failed to load subjects")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val categories: StateFlow<List<CategoryItem>> = repository.observeCategories()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val quizSheets: StateFlow<UiState<List<QuizSheet>>> = repository.observeQuizSheets()
+        .asUiState(TAG, "Failed to load quiz sheets")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val packUnlocks: StateFlow<List<PackUnlockItem>> = repository.observePackUnlocks(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val userSessions: StateFlow<List<QuizSession>> = repository.observeUserSessions(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val userResults: StateFlow<UiState<List<QuizResult>>> = repository.observeUserResults(currentUserId)
+        .asUiState(TAG, "Failed to load results")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val activityItems: StateFlow<UiState<List<ActivityItem>>> = repository.observeActivity(currentUserId)
+        .asUiState(TAG, "Failed to load activity")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val userNotifications: StateFlow<UiState<List<NotificationItem>>> = repository.observeUserNotifications(currentUserId)
+        .asUiState(TAG, "Failed to load notifications")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val globalAnnouncements: StateFlow<List<GlobalAnnouncement>> = repository.observeGlobalAnnouncements()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val supportTickets: StateFlow<UiState<List<SupportTicket>>> = repository.observeSupportTickets(currentUserId)
+        .asUiState(TAG, "Failed to load support tickets")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val rewardLedger: StateFlow<UiState<List<RewardLedgerEntry>>> = repository.observeRewardLedger(currentUserId)
+        .asUiState(TAG, "Failed to load reward ledger")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val learningPointsAccount: StateFlow<LearningPointsAccount?> =
+        repository.observeLearningPointsAccount(currentUserId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    val learningPointsLedger: StateFlow<List<LearningPointsLedgerEntry>> =
+        repository.observeLearningPointsLedger(currentUserId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val educationalBenefits: StateFlow<List<EducationalBenefit>> =
+        repository.observeEducationalBenefits()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val activeCoupons: StateFlow<List<PublicCouponItem>> =
+        repository.observeActiveCoupons()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    // --- Wallet Streams ---
+    val walletConfig: StateFlow<WalletConfig> = repository.observeWalletConfig()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), WalletConfig())
+
+    val walletAccount: StateFlow<WalletAccount> = repository.observeWalletAccount(currentUserId)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            WalletAccount(id = currentUserId, userId = currentUserId)
+        )
+
+    val walletTransactions: StateFlow<List<WalletTransaction>> = repository.observeWalletTransactions(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val depositRequests: StateFlow<List<DepositRequest>> = repository.observeDepositRequests(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val withdrawalRequests: StateFlow<List<WithdrawalRequest>> = repository.observeWithdrawalRequests(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    // --- Admin Portal Streams (strictly gated on isAdmin to avoid permission errors) ---
+    val allBannersAdmin: StateFlow<List<BannerItem>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllBannersAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val allDepositsAdmin: StateFlow<List<DepositRequest>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllDepositRequestsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val allWithdrawalsAdmin: StateFlow<List<WithdrawalRequest>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllWithdrawalRequestsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val autoPaymentRecordsAdmin: StateFlow<List<AutoPaymentRecord>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAutoPaymentRecordsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val systemBackupsAdmin: StateFlow<List<SystemBackupItem>> = isAdmin
+        .flatMapLatest { if (it) repository.observeSystemBackupsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val integrationStatusesAdmin: StateFlow<List<IntegrationStatusItem>> = isAdmin
+        .flatMapLatest { if (it) repository.observeIntegrationStatusesAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _leaderboardState = MutableStateFlow<UiState<List<LeaderboardEntry>>>(UiState.Loading)
+    val leaderboardState: StateFlow<UiState<List<LeaderboardEntry>>> = _leaderboardState.asStateFlow()
+
+    private val _actionMessage = MutableStateFlow<String?>(null)
+    val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _uploadProgress = MutableStateFlow<Float?>(null)
+    val uploadProgress: StateFlow<Float?> = _uploadProgress.asStateFlow()
+
+    fun clearActionMessage() {
+        _actionMessage.value = null
+    }
+
+    fun observeReviews(resultId: String) =
+        repository.observeResultReviews(resultId, currentUserId)
+            .asUiState(TAG, "Failed to load answer reviews")
+
+    fun observeTicketMessages(ticketId: String) =
+        repository.observeSupportMessages(ticketId, currentUserId)
+            .asUiState(TAG, "Failed to load support messages")
+
+    fun startQuizSession(
+        sheetId: String,
+        sheetCode: String? = null,
+        onStarted: (CreatedSessionResult) -> Unit
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.createQuizSession(sheetId, sheetCode)
+            _isBusy.value = false
+            res.onSuccess(onStarted)
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage
+                        ?: "Could not start quiz session. Ensure Cloud Functions are deployed."
+                }
+        }
+    }
+
+    fun startPersonalizedAiQuiz(
+        topic: String,
+        sheetId: String? = null,
+        subjectId: String? = null,
+        difficulty: String = "medium",
+        language: String = "bilingual",
+        questionCount: Int = 5,
+        onStarted: (CreatedSessionResult) -> Unit
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.generatePersonalizedQuizSession(
+                topic = topic,
+                sheetId = sheetId,
+                subjectId = subjectId,
+                difficulty = difficulty,
+                language = language,
+                questionCount = questionCount
+            )
+            _isBusy.value = false
+            res.onSuccess(onStarted)
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Failed to generate personalized AI quiz"
+                }
+        }
+    }
+
+    fun refreshWalletDashboard() {
+        viewModelScope.launch {
+            functionsRepository.getWalletDashboard()
+        }
+    }
+
+    fun submitDeposit(
+        provider: String,
+        amount: Double,
+        trxId: String,
+        senderNumber: String = "",
+        onResult: (DepositSubmissionResult) -> Unit
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.submitDepositRequest(provider, amount, trxId, senderNumber)
+            _isBusy.value = false
+            res.onSuccess(onResult)
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Deposit verification failed"
+                }
+        }
+    }
+
+    fun saveWithdrawPinAndAccount(
+        provider: String,
+        accountNumber: String,
+        pin: String,
+        currentPin: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.saveWithdrawalPinAndAccount(provider, accountNumber, pin, currentPin)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Payout method & Withdrawal PIN saved"
+                onSaved()
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Could not save payout settings"
+            }
+        }
+    }
+
+    fun submitWithdraw(
+        provider: String,
+        accountNumber: String,
+        amount: Double,
+        pin: String,
+        onSubmitted: (WithdrawSubmissionResult) -> Unit
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.submitWithdrawalRequest(provider, accountNumber, amount, pin)
+            _isBusy.value = false
+            res.onSuccess(onSubmitted)
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Withdrawal request failed"
+                }
+        }
+    }
+
+    fun unlockWithWallet(sheetId: String, onUnlocked: () -> Unit = {}) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.unlockQuizWithWallet(sheetId)
+            _isBusy.value = false
+            res.onSuccess { newBal ->
+                _actionMessage.value = "Quiz unlocked! Remaining balance: ৳$newBal"
+                onUnlocked()
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Wallet payment failed"
+            }
+        }
+    }
+
+    // --- Admin Portal Actions ---
+
+    fun reviewDepositAdmin(requestId: String, action: String, note: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.reviewDepositRequest(requestId, action, note)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Deposit $action completed" },
+                onFailure = { it.localizedMessage ?: "Action failed" }
+            )
+        }
+    }
+
+    fun reviewWithdrawalAdmin(requestId: String, action: String, note: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.reviewWithdrawalRequest(requestId, action, note)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Withdrawal $action completed" },
+                onFailure = { it.localizedMessage ?: "Action failed" }
+            )
+        }
+    }
+
+    fun saveWalletConfigAdmin(
+        walletEnabled: Boolean,
+        autoVerifyEnabled: Boolean,
+        minDeposit: Double,
+        maxDeposit: Double,
+        defaultDepositAmount: Double,
+        minWithdraw: Double,
+        maxWithdraw: Double,
+        providerNumbers: Map<String, String>
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.updateWalletConfig(
+                walletEnabled,
+                autoVerifyEnabled,
+                minDeposit,
+                maxDeposit,
+                defaultDepositAmount,
+                minWithdraw,
+                maxWithdraw,
+                providerNumbers
+            )
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Wallet settings updated" },
+                onFailure = { it.localizedMessage ?: "Failed to update wallet settings" }
+            )
+        }
+    }
+
+    fun addAutoPaymentRecordAdmin(provider: String, trxId: String, amount: Double, senderNumber: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.addAutoPaymentRecord(provider, trxId, amount, senderNumber)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Auto-payment TrxID added" },
+                onFailure = { it.localizedMessage ?: "Failed to add TrxID record" }
+            )
+        }
+    }
+
+    fun grantAdminByEmail(email: String, role: String = "admin") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.addAdminByEmail(email, role, true)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Admin granted to $it (synced to RTDB & Firestore)" },
+                onFailure = { it.localizedMessage ?: "Failed to grant admin role" }
+            )
+        }
+    }
+
+    fun configureFirebaseBackup(connected: Boolean, schedule: String = "daily") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.configureFirebaseBackup(connected, schedule)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { if (connected) "Firebase Backup connected" else "Firebase Backup disconnected" },
+                onFailure = { it.localizedMessage ?: "Backup update failed" }
+            )
+        }
+    }
+
+    fun runFirebaseBackupSyncNow() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.runFirebaseBackupSync()
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Backup synced ($it)" },
+                onFailure = { it.localizedMessage ?: "Backup sync failed" }
+            )
+        }
+    }
+
+    fun uploadBannerAndCreate(
+        context: Context,
+        imageUri: Uri?,
+        imageUrlInput: String,
+        titleEn: String,
+        subtitleEn: String,
+        placement: String,
+        order: Long,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            var finalUrl = imageUrlInput.trim()
+            if (imageUri != null) {
+                val bytes = runCatching {
+                    context.contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
+                }.getOrNull()
+                if (bytes == null || bytes.size > 3 * 1024 * 1024) {
+                    _isBusy.value = false
+                    _actionMessage.value = "Selected image must be 3 MB or smaller"
+                    return@launch
+                }
+                val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val upRes = functionsRepository.uploadPublicBannerImage(base64, "slider_${placement}")
+                if (upRes.isFailure) {
+                    _isBusy.value = false
+                    _actionMessage.value = upRes.exceptionOrNull()?.localizedMessage
+                        ?: "ImgBB upload failed. Configure ImgBB API key first."
+                    return@launch
+                }
+                finalUrl = upRes.getOrThrow()
+            }
+            if (finalUrl.isBlank()) {
+                _isBusy.value = false
+                _actionMessage.value = "Pick an image or enter an image URL"
+                return@launch
+            }
+            val createRes = repository.createBanner(
+                titleEn = titleEn,
+                titleBn = titleEn,
+                subtitleEn = subtitleEn,
+                subtitleBn = subtitleEn,
+                imageUrl = finalUrl,
+                placement = placement,
+                order = order
+            )
+            _isBusy.value = false
+            createRes.onSuccess {
+                _actionMessage.value = "Slider banner added ($placement)"
+                onDone()
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to save banner"
+            }
+        }
+    }
+
+    fun deleteBannerAdmin(bannerId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteBanner(bannerId)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Banner deleted" },
+                onFailure = { it.localizedMessage ?: "Delete failed" }
+            )
+        }
+    }
+
+    fun testOrSaveIntegrationKey(provider: String, apiKey: String?) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = if (provider == "gemini") {
+                functionsRepository.testGeminiConnection(apiKey)
+            } else {
+                functionsRepository.testImageBBConnection(apiKey)
+            }
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "${provider.uppercase()} status: $it" },
+                onFailure = { it.localizedMessage ?: "Integration check failed" }
+            )
+        }
+    }
+
+    fun removeIntegrationKey(provider: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.removeIntegrationSecret(provider)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "${provider.uppercase()} key removed" },
+                onFailure = { it.localizedMessage ?: "Remove failed" }
+            )
+        }
+    }
+
+    fun updateProfile(displayName: String, phone: String?, languageCode: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateUserProfile(displayName, phone, languageCode)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Profile updated"
+                onDone()
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Update failed"
+            }
+        }
+    }
+
+    fun syncPreferences(prefs: UserPreferencesDoc) {
+        viewModelScope.launch {
+            repository.syncUserPreferences(prefs)
+        }
+    }
+
+    fun markNotificationRead(id: String) {
+        viewModelScope.launch {
+            repository.markNotificationRead(id)
+        }
+    }
+
+    fun markAllNotificationsRead(ids: List<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            repository.markAllNotificationsRead(ids)
+        }
+    }
+
+    fun archiveNotification(id: String) {
+        viewModelScope.launch {
+            repository.archiveNotification(id)
+        }
+    }
+
+    fun reportQuestion(questionId: String, sheetId: String, sessionId: String, reason: String) {
+        viewModelScope.launch {
+            val res = repository.reportQuestion(questionId, sheetId, sessionId, reason)
+            _actionMessage.value = if (res.isSuccess) {
+                "Question report submitted"
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Failed to report question"
+            }
+        }
+    }
+
+    fun createSupportTicket(
+        subject: String,
+        category: String,
+        priority: String,
+        message: String,
+        onCreated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createSupportTicket(subject, category, priority, message)
+            _isBusy.value = false
+            res.onSuccess(onCreated)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not create ticket" }
+        }
+    }
+
+    fun updateSupportTicketStatus(ticketId: String, status: String) {
+        viewModelScope.launch {
+            val res = repository.updateSupportTicketStatus(ticketId, status)
+            if (res.isFailure) {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Status update failed"
+            }
+        }
+    }
+
+    fun sendSupportMessage(
+        context: Context,
+        ticketId: String,
+        text: String,
+        attachmentUri: Uri? = null,
+        onSent: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            var url: String? = null
+            var name: String? = null
+            if (attachmentUri != null) {
+                _uploadProgress.value = 0.05f
+                val upload = repository.uploadSupportAttachment(
+                    context = context,
+                    ticketId = ticketId,
+                    uri = attachmentUri,
+                    onProgress = { _uploadProgress.value = it }
+                )
+                _uploadProgress.value = null
+                if (upload.isFailure) {
+                    _isBusy.value = false
+                    _actionMessage.value = upload.exceptionOrNull()?.localizedMessage ?: "Upload failed"
+                    return@launch
+                }
+                val pair = upload.getOrNull()
+                url = pair?.first
+                name = pair?.second
+            }
+            val res = repository.sendSupportMessage(ticketId, text, url, name)
+            _isBusy.value = false
+            res.onSuccess { onSent() }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Message failed" }
+        }
+    }
+
+    fun redeemCoupon(code: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.redeemCoupon(code)
+            _isBusy.value = false
+            _actionMessage.value = res.getOrElse { it.localizedMessage ?: "Coupon failed" }
+        }
+    }
+
+    fun redeemLearningBenefit(benefitId: String? = null, sheetId: String? = null) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.redeemLearningBenefit(benefitId, sheetId)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { remaining -> "Benefit redeemed. Remaining points: $remaining" },
+                onFailure = { it.localizedMessage ?: "Redemption unavailable" }
+            )
+        }
+    }
+
+    fun requestDataExport() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.exportUserData()
+            _isBusy.value = false
+            _actionMessage.value = res.getOrElse { it.localizedMessage ?: "Export unavailable" }
+        }
+    }
+
+    fun requestAccountDeletion() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.requestAccountDeletion()
+            _isBusy.value = false
+            _actionMessage.value = res.getOrElse { it.localizedMessage ?: "Deletion request failed" }
+        }
+    }
+
+    fun loadLeaderboard(sheetId: String? = null) {
+        viewModelScope.launch {
+            _leaderboardState.value = UiState.Loading
+            val res = functionsRepository.getLeaderboard(sheetId = sheetId, limit = 25)
+            _leaderboardState.value = res.fold(
+                onSuccess = { entries -> UiState.Success(entries) },
+                onFailure = { err -> UiState.Error(err.localizedMessage ?: "Failed to load leaderboard") }
+            )
+        }
+    }
+
+    fun uploadAvatar(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.uploadProfileAvatar(context, uri, functionsRepository)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Profile photo updated" },
+                onFailure = { it.localizedMessage ?: "Photo upload failed" }
+            )
+        }
+    }
+
+    private companion object {
+        const val TAG = "AppViewModel"
+        const val STOP_TIMEOUT_MS = 5000L
+        const val BOOTSTRAP_ADMIN_EMAIL = "mdaponww2025@gmail.com"
+    }
+}

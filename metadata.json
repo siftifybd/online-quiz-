@@ -1,0 +1,6 @@
+{
+  "name": "Online Quiz",
+  "description": "Bilingual online examination and quiz platform with Firebase backend and Admin Console",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

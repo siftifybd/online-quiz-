@@ -1,0 +1,642 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated learner or staff profile with PII isolation",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "phone": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "authProvider": { "type": "string", "enum": ["email", "google", "facebook"] },
+        "role": { "type": "string", "enum": ["user", "support_agent", "quiz_editor", "moderator", "finance_viewer", "admin", "super_admin"] },
+        "preferredLanguage": { "type": "string", "enum": ["en", "bn"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "deleted"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended", "deleted"] },
+        "fcmOptIn": { "type": "boolean" },
+        "smsOptIn": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "email", "preferredLanguage", "status", "fcmOptIn", "smsOptIn", "emailVerified", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "User theme, language, accessibility, and notification settings",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "themeId": { "type": "string", "enum": ["midnight_navy", "royal_indigo", "emerald_focus", "light_academic", "sunset_coral"] },
+        "themeMode": { "type": "string", "enum": ["system", "light", "dark"] },
+        "language": { "type": "string", "enum": ["en", "bn"] },
+        "soundEnabled": { "type": "boolean" },
+        "hapticsEnabled": { "type": "boolean" },
+        "reduceMotion": { "type": "boolean" },
+        "textScale": { "type": "number" },
+        "notifyExams": { "type": "boolean" },
+        "notifyResults": { "type": "boolean" },
+        "notifyAnnouncements": { "type": "boolean" },
+        "notifySupport": { "type": "boolean" },
+        "accentPreset": { "type": "string" },
+        "quietHoursEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "themeId", "themeMode", "language", "soundEnabled", "hapticsEnabled", "reduceMotion", "textScale", "notifyExams", "notifyResults", "notifyAnnouncements", "notifySupport", "updatedAt"]
+    },
+    "RoleAssignment": {
+      "title": "RoleAssignment",
+      "description": "Server-managed role assignment",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "support_agent", "quiz_editor", "moderator", "finance_viewer", "admin", "super_admin"] },
+        "active": { "type": "boolean" },
+        "mfaEnabled": { "type": "boolean" },
+        "assignedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "role", "active", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Bilingual academic subject",
+      "type": "object",
+      "properties": {
+        "nameEn": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "descriptionEn": { "type": "string" },
+        "descriptionBn": { "type": "string" },
+        "iconName": { "type": "string" },
+        "colorHex": { "type": "string" },
+        "order": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nameEn", "nameBn", "order", "archived", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Subject category or sub-category",
+      "type": "object",
+      "properties": {
+        "subjectId": { "type": "string" },
+        "nameEn": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "parentId": { "type": "string" },
+        "order": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subjectId", "nameEn", "nameBn", "order", "archived", "createdAt", "updatedAt"]
+    },
+    "QuestionBank": {
+      "title": "QuestionBank",
+      "description": "Admin question bank container",
+      "type": "object",
+      "properties": {
+        "subjectId": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "questionCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subjectId", "titleEn", "titleBn", "questionCount", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Server-protected MCQ item including answer key",
+      "type": "object",
+      "properties": {
+        "subjectId": { "type": "string" },
+        "bankId": { "type": "string" },
+        "topic": { "type": "string" },
+        "language": { "type": "string", "enum": ["en", "bn", "bilingual"] },
+        "questionTextEn": { "type": "string" },
+        "questionTextBn": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "optionAEn": { "type": "string" },
+        "optionBEn": { "type": "string" },
+        "optionCEn": { "type": "string" },
+        "optionDEn": { "type": "string" },
+        "optionABn": { "type": "string" },
+        "optionBBn": { "type": "string" },
+        "optionCBn": { "type": "string" },
+        "optionDBn": { "type": "string" },
+        "correctOption": { "type": "string", "enum": ["A", "B", "C", "D"] },
+        "explanationEn": { "type": "string" },
+        "explanationBn": { "type": "string" },
+        "difficulty": { "type": "string", "enum": ["easy", "medium", "hard"] },
+        "marks": { "type": "number" },
+        "negativeMarks": { "type": "number" },
+        "sourceRef": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "review", "approved", "archived"] },
+        "aiGenerated": { "type": "boolean" },
+        "version": { "type": "integer" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subjectId", "bankId", "language", "correctOption", "difficulty", "marks", "negativeMarks", "status", "version", "createdBy", "createdAt", "updatedAt"]
+    },
+    "QuizSheet": {
+      "title": "QuizSheet",
+      "description": "Published or draft quiz sheet configuration",
+      "type": "object",
+      "properties": {
+        "subjectId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "bankId": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "descriptionEn": { "type": "string" },
+        "descriptionBn": { "type": "string" },
+        "questionCount": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "marksPerQuestion": { "type": "number" },
+        "negativeMarks": { "type": "number" },
+        "passPercentage": { "type": "integer" },
+        "attemptLimit": { "type": "integer" },
+        "answerPolicy": { "type": "string", "enum": ["lock_on_first_select", "editable_until_submit"] },
+        "pauseOnNetworkLoss": { "type": "boolean" },
+        "delayedResultRelease": { "type": "boolean" },
+        "difficulty": { "type": "string" },
+        "language": { "type": "string" },
+        "accessType": { "type": "string", "enum": ["free", "paid_pack", "approved_access"] },
+        "priceBdt": { "type": "number" },
+        "learningPointsCost": { "type": "integer" },
+        "featured": { "type": "boolean" },
+        "dailyChallenge": { "type": "boolean" },
+        "certificateEnabled": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "published", "scheduled", "closed", "archived"] },
+        "sheetCode": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subjectId", "bankId", "titleEn", "titleBn", "questionCount", "durationSeconds", "marksPerQuestion", "negativeMarks", "attemptLimit", "answerPolicy", "status", "sheetCode", "createdAt", "updatedAt"]
+    },
+    "QuizSession": {
+      "title": "QuizSession",
+      "description": "Client-safe randomized exam session without answer keys",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sheetId": { "type": "string" },
+        "sheetCode": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "answerPolicy": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "questionCount": { "type": "integer" },
+        "acceptedCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["in_progress", "submitted", "expired", "force_closed"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sheetId", "sheetCode", "answerPolicy", "durationSeconds", "questionCount", "status", "startedAt", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "QuizResponse": {
+      "title": "QuizResponse",
+      "description": "Server-validated user response for a question inside a session",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "questionId": { "type": "string" },
+        "selectedOption": { "type": "string", "enum": ["A", "B", "C", "D"] },
+        "locked": { "type": "boolean" },
+        "answeredAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "questionId", "selectedOption", "locked", "answeredAt", "updatedAt"]
+    },
+    "QuizResult": {
+      "title": "QuizResult",
+      "description": "Server-graded exam result",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "sheetId": { "type": "string" },
+        "sheetCode": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "score": { "type": "number" },
+        "totalMarks": { "type": "number" },
+        "percentage": { "type": "number" },
+        "correctCount": { "type": "integer" },
+        "incorrectCount": { "type": "integer" },
+        "skippedCount": { "type": "integer" },
+        "timeTakenSeconds": { "type": "integer" },
+        "accuracy": { "type": "number" },
+        "passed": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "answersReleased": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sessionId", "sheetId", "score", "totalMarks", "percentage", "correctCount", "incorrectCount", "skippedCount", "published", "answersReleased", "createdAt", "updatedAt"]
+    },
+    "AnswerReviewItem": {
+      "title": "AnswerReviewItem",
+      "description": "Released per-question review item",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "questionId": { "type": "string" },
+        "order": { "type": "integer" },
+        "questionTextEn": { "type": "string" },
+        "questionTextBn": { "type": "string" },
+        "selectedOption": { "type": "string" },
+        "correctOption": { "type": "string" },
+        "status": { "type": "string", "enum": ["correct", "incorrect", "skipped", "invalidated"] },
+        "explanationEn": { "type": "string" },
+        "explanationBn": { "type": "string" },
+        "marksDelta": { "type": "number" },
+        "answersReleased": { "type": "boolean" }
+      },
+      "required": ["userId", "questionId", "order", "correctOption", "status", "answersReleased"]
+    },
+    "ActivityItem": {
+      "title": "ActivityItem",
+      "description": "User timeline activity entry",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "subtitleEn": { "type": "string" },
+        "subtitleBn": { "type": "string" },
+        "refId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "titleEn", "titleBn", "createdAt"]
+    },
+    "NotificationCampaign": {
+      "title": "NotificationCampaign",
+      "description": "Global announcement or push campaign",
+      "type": "object",
+      "properties": {
+        "titleEn": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "bodyEn": { "type": "string" },
+        "bodyBn": { "type": "string" },
+        "category": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "scheduled", "sent", "cancelled"] },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["titleEn", "titleBn", "bodyEn", "bodyBn", "category", "status", "createdAt", "updatedAt"]
+    },
+    "UserNotificationItem": {
+      "title": "UserNotificationItem",
+      "description": "Per-user inbox notification",
+      "type": "object",
+      "properties": {
+        "titleEn": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "bodyEn": { "type": "string" },
+        "bodyBn": { "type": "string" },
+        "category": { "type": "string" },
+        "deepLink": { "type": "string" },
+        "read": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["titleEn", "titleBn", "bodyEn", "bodyBn", "category", "read", "archived", "createdAt", "updatedAt"]
+    },
+    "FcmInstallation": {
+      "title": "FcmInstallation",
+      "description": "Owner-scoped FCM installation token",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "token": { "type": "string" },
+        "platform": { "type": "string" },
+        "language": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "token", "platform", "language", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User support ticket",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "subject": { "type": "string" },
+        "category": { "type": "string" },
+        "priority": { "type": "string", "enum": ["low", "normal", "high"] },
+        "status": { "type": "string", "enum": ["open", "in_progress", "waiting", "resolved"] },
+        "assignedTo": { "type": "string" },
+        "lastMessagePreview": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "subject", "category", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Message inside a support ticket",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string" },
+        "userId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["user", "support_agent", "admin"] },
+        "text": { "type": "string" },
+        "attachmentUrl": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "internalNote": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "userId", "senderId", "senderRole", "text", "internalNote", "createdAt"]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Home slider banner",
+      "type": "object",
+      "properties": {
+        "titleEn": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "subtitleEn": { "type": "string" },
+        "subtitleBn": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "deepLink": { "type": "string" },
+        "order": { "type": "integer" },
+        "language": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["titleEn", "titleBn", "order", "active", "createdAt", "updatedAt"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Non-wagering approved content coupon",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "descriptionEn": { "type": "string" },
+        "descriptionBn": { "type": "string" },
+        "benefitType": { "type": "string" },
+        "targetSheetId": { "type": "string" },
+        "discountPercent": { "type": "integer" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "descriptionEn", "descriptionBn", "benefitType", "active", "createdAt", "updatedAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Public remote configuration for themes, navigation, and feature flags",
+      "type": "object",
+      "properties": {
+        "defaultTheme": { "type": "string" },
+        "sliderEnabled": { "type": "boolean" },
+        "rewardsEnabled": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedAt"]
+    },
+    "IntegrationStatus": {
+      "title": "IntegrationStatus",
+      "description": "Non-secret integration status metadata",
+      "type": "object",
+      "properties": {
+        "provider": { "type": "string" },
+        "status": { "type": "string", "enum": ["not_configured", "testing", "connected", "error", "disconnected"] },
+        "maskedKeyHint": { "type": "string" },
+        "modelName": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["provider", "status", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable admin audit log",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "targetType", "createdAt"]
+    },
+    "QuestionReport": {
+      "title": "QuestionReport",
+      "description": "Student report of a question error",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "questionId": { "type": "string" },
+        "sheetId": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "questionId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "RewardLedgerEntry": {
+      "title": "RewardLedgerEntry",
+      "description": "Optional non-wagering educational reward ledger entry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "programId": { "type": "string" },
+        "type": { "type": "string" },
+        "amountLabel": { "type": "string" },
+        "noteEn": { "type": "string" },
+        "noteBn": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "programId", "type", "amountLabel", "createdAt"]
+    },
+    "PackUnlock": {
+      "title": "PackUnlock",
+      "description": "Server-granted paid educational pack entitlement",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sheetId": { "type": "string" },
+        "source": { "type": "string", "enum": ["coupon", "learning_points", "admin_grant"] },
+        "referenceId": { "type": "string" },
+        "priceBdtSnapshot": { "type": "number" },
+        "active": { "type": "boolean" },
+        "grantedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sheetId", "source", "active", "createdAt"]
+    },
+    "LearningPointsAccount": {
+      "title": "LearningPointsAccount",
+      "description": "Non-cash learning points summary balance",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "availablePoints": { "type": "integer" },
+        "totalEarned": { "type": "integer" },
+        "totalRedeemed": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "availablePoints", "totalEarned", "totalRedeemed", "updatedAt"]
+    },
+    "LearningPointsLedgerEntry": {
+      "title": "LearningPointsLedgerEntry",
+      "description": "Immutable non-cash learning points ledger entry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": { "type": "string", "enum": ["grant", "redeem", "reversal"] },
+        "pointsDelta": { "type": "integer" },
+        "reasonEn": { "type": "string" },
+        "reasonBn": { "type": "string" },
+        "refId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "pointsDelta", "reasonEn", "createdAt"]
+    },
+    "EducationalBenefit": {
+      "title": "EducationalBenefit",
+      "description": "Non-cash educational benefit redeemable with learning points",
+      "type": "object",
+      "properties": {
+        "titleEn": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "descriptionEn": { "type": "string" },
+        "descriptionBn": { "type": "string" },
+        "pointsCost": { "type": "integer" },
+        "targetSheetId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["titleEn", "titleBn", "pointsCost", "active", "createdAt", "updatedAt"]
+    },
+    "HomeLayoutConfig": {
+      "title": "HomeLayoutConfig",
+      "description": "Versioned Home layout configuration with allowlisted section IDs",
+      "type": "object",
+      "properties": {
+        "sectionOrder": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"] },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sectionOrder", "status", "updatedAt"]
+    },
+    "NavigationConfig": {
+      "title": "NavigationConfig",
+      "description": "Versioned bottom navigation configuration",
+      "type": "object",
+      "properties": {
+        "showWalletShortcut": { "type": "boolean" },
+        "showLeaderboardShortcut": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"] },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["status", "updatedAt"]
+    },
+    "ThemeConfig": {
+      "title": "ThemeConfig",
+      "description": "Versioned theme and accent configuration",
+      "type": "object",
+      "properties": {
+        "defaultTheme": { "type": "string" },
+        "enabledThemes": { "type": "array", "items": { "type": "string" } },
+        "accentPreset": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"] },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["defaultTheme", "status", "updatedAt"]
+    },
+    "GeminiGenerationJob": {
+      "title": "GeminiGenerationJob",
+      "description": "Server-side Gemini question generation job metadata",
+      "type": "object",
+      "properties": {
+        "requestedBy": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "bankId": { "type": "string" },
+        "topic": { "type": "string" },
+        "count": { "type": "integer" },
+        "status": { "type": "string", "enum": ["queued", "running", "completed", "cancelled", "failed"] },
+        "generatedCount": { "type": "integer" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestedBy", "subjectId", "bankId", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles" },
+    "/user_preferences/{userId}": { "schema": { "$ref": "#/entities/UserPreferences" }, "description": "User preferences" },
+    "/roles/{userId}": { "schema": { "$ref": "#/entities/RoleAssignment" }, "description": "RBAC roles" },
+    "/admins/{userId}": { "schema": { "$ref": "#/entities/RoleAssignment" }, "description": "Admin directory" },
+    "/subjects/{subjectId}": { "schema": { "$ref": "#/entities/Subject" }, "description": "Subjects" },
+    "/categories/{categoryId}": { "schema": { "$ref": "#/entities/Category" }, "description": "Categories" },
+    "/question_banks/{bankId}": { "schema": { "$ref": "#/entities/QuestionBank" }, "description": "Question banks" },
+    "/questions/{questionId}": { "schema": { "$ref": "#/entities/Question" }, "description": "Server-protected question bank items" },
+    "/quiz_sheets/{sheetId}": { "schema": { "$ref": "#/entities/QuizSheet" }, "description": "Quiz sheet definitions" },
+    "/quiz_sessions/{sessionId}": { "schema": { "$ref": "#/entities/QuizSession" }, "description": "Active and completed quiz sessions" },
+    "/quiz_sessions/{sessionId}/responses/{questionId}": { "schema": { "$ref": "#/entities/QuizResponse" }, "description": "Accepted answers per session" },
+    "/quiz_results/{resultId}": { "schema": { "$ref": "#/entities/QuizResult" }, "description": "Authoritative quiz results" },
+    "/quiz_results/{resultId}/reviews/{questionId}": { "schema": { "$ref": "#/entities/AnswerReviewItem" }, "description": "Released answer reviews" },
+    "/user_activity/{userId}/items/{activityId}": { "schema": { "$ref": "#/entities/ActivityItem" }, "description": "User activity timeline" },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/NotificationCampaign" }, "description": "Global notices" },
+    "/user_notifications/{userId}/items/{notificationId}": { "schema": { "$ref": "#/entities/UserNotificationItem" }, "description": "User notifications" },
+    "/fcm_installations/{installationId}": { "schema": { "$ref": "#/entities/FcmInstallation" }, "description": "Device FCM tokens" },
+    "/support_tickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Support tickets" },
+    "/support_tickets/{ticketId}/messages/{messageId}": { "schema": { "$ref": "#/entities/SupportMessage" }, "description": "Support chat messages" },
+    "/banners/{bannerId}": { "schema": { "$ref": "#/entities/Banner" }, "description": "Home slider banners" },
+    "/coupons/{couponId}": { "schema": { "$ref": "#/entities/Coupon" }, "description": "Non-wagering coupons" },
+    "/app_config/{docId}": { "schema": { "$ref": "#/entities/AppConfig" }, "description": "App configuration" },
+    "/integration_status/{integrationId}": { "schema": { "$ref": "#/entities/IntegrationStatus" }, "description": "Non-secret integration statuses" },
+    "/admin_audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Audit logs" },
+    "/question_reports/{reportId}": { "schema": { "$ref": "#/entities/QuestionReport" }, "description": "User question reports" },
+    "/reward_ledger/{entryId}": { "schema": { "$ref": "#/entities/RewardLedgerEntry" }, "description": "Optional reward ledger" },
+    "/pack_unlocks/{unlockId}": { "schema": { "$ref": "#/entities/PackUnlock" }, "description": "Server-granted paid educational pack entitlements" },
+    "/learning_points_accounts/{userId}": { "schema": { "$ref": "#/entities/LearningPointsAccount" }, "description": "Non-cash learning points summary" },
+    "/learning_points_ledger/{entryId}": { "schema": { "$ref": "#/entities/LearningPointsLedgerEntry" }, "description": "Non-cash learning points ledger" },
+    "/educational_benefits/{benefitId}": { "schema": { "$ref": "#/entities/EducationalBenefit" }, "description": "Redeemable educational benefits" },
+    "/home_layouts/{versionId}": { "schema": { "$ref": "#/entities/HomeLayoutConfig" }, "description": "Versioned Home layout configs" },
+    "/navigation_configs/{versionId}": { "schema": { "$ref": "#/entities/NavigationConfig" }, "description": "Versioned navigation configs" },
+    "/theme_configs/{versionId}": { "schema": { "$ref": "#/entities/ThemeConfig" }, "description": "Versioned theme configs" },
+    "/gemini_generation_jobs/{jobId}": { "schema": { "$ref": "#/entities/GeminiGenerationJob" }, "description": "Server Gemini generation jobs" }
+  }
+}

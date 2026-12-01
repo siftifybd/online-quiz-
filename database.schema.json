@@ -1,0 +1,147 @@
+{
+  "admins": {
+    "BOOTSTRAP_ADMIN_UID": {
+      "uid": "BOOTSTRAP_ADMIN_UID",
+      "email": "mdaponww2025@gmail.com",
+      "role": "super_admin",
+      "active": true,
+      "assignedAt": 1732992000000
+    }
+  },
+  "users": {
+    "SAMPLE_USER_UID": {
+      "uid": "SAMPLE_USER_UID",
+      "displayName": "Arafat Rahman",
+      "email": "arafat@example.com",
+      "preferredLanguage": "bn",
+      "status": "active",
+      "totalPoints": 185,
+      "quizzesCompleted": 6,
+      "createdAt": 1732992000000,
+      "updatedAt": 1732995600000
+    }
+  },
+  "categories": {
+    "cat_physics": {
+      "id": "cat_physics",
+      "nameEn": "Physics",
+      "nameBn": "পদার্থবিজ্ঞান",
+      "descriptionEn": "Mechanics, Waves, Optics & Modern Physics",
+      "descriptionBn": "বলবিদ্যা, তরঙ্গ, আলোকবিজ্ঞান ও আধুনিক পদার্থবিজ্ঞান",
+      "iconName": "science",
+      "order": 1,
+      "questionCount": 2,
+      "archived": false,
+      "updatedAt": 1732992000000
+    },
+    "cat_bangladesh": {
+      "id": "cat_bangladesh",
+      "nameEn": "Bangladesh Affairs",
+      "nameBn": "বাংলাদেশ বিষয়াবলি",
+      "descriptionEn": "History, Constitution, Geography & Culture",
+      "descriptionBn": "ইতিহাস, সংবিধান, ভূগোল ও সংস্কৃতি",
+      "iconName": "public",
+      "order": 2,
+      "questionCount": 1,
+      "archived": false,
+      "updatedAt": 1732992000000
+    }
+  },
+  "questions": {
+    "cat_physics": {
+      "q_phy_001": {
+        "id": "q_phy_001",
+        "categoryId": "cat_physics",
+        "language": "bilingual",
+        "questionTextEn": "What is the SI unit of electric charge?",
+        "questionTextBn": "বৈদ্যুতিক আধানের এসআই (SI) একক কী?",
+        "options": {
+          "A": { "en": "Ampere", "bn": "অ্যাম্পিয়ার" },
+          "B": { "en": "Coulomb", "bn": "কুলম্ব" },
+          "C": { "en": "Volt", "bn": "ভোল্ট" },
+          "D": { "en": "Ohm", "bn": "ওহম" }
+        },
+        "correctOption": "B",
+        "explanationEn": "Electric charge is measured in coulombs (C), where 1 C = 1 A·s.",
+        "explanationBn": "বৈদ্যুতিক আধানের একক কুলম্ব (C), যেখানে ১ কুলম্ব = ১ অ্যাম্পিয়ার·সেকেন্ড।",
+        "difficulty": "easy",
+        "marks": 1,
+        "negativeMarks": 0.25,
+        "status": "approved",
+        "createdBy": "BOOTSTRAP_ADMIN_UID",
+        "updatedAt": 1732992000000
+      },
+      "q_phy_002": {
+        "id": "q_phy_002",
+        "categoryId": "cat_physics",
+        "language": "bilingual",
+        "questionTextEn": "Which law states that the induced EMF is proportional to the rate of change of magnetic flux?",
+        "questionTextBn": "কোন সূত্র অনুযায়ী আবিষ্ট তড়িৎচালক বল চৌম্বক ফ্লাক্সের পরিবর্তনের হারের সমানুপাতিক?",
+        "options": {
+          "A": { "en": "Faraday's Law", "bn": "ফ্যারাডের সূত্র" },
+          "B": { "en": "Ohm's Law", "bn": "ওহমের সূত্র" },
+          "C": { "en": "Boyle's Law", "bn": "বয়েলের সূত্র" },
+          "D": { "en": "Hooke's Law", "bn": "হুকের সূত্র" }
+        },
+        "correctOption": "A",
+        "explanationEn": "Faraday's Law of Electromagnetic Induction states ε = -dΦ/dt.",
+        "explanationBn": "ফ্যারাডের তড়িৎচৌম্বক আবেশ সূত্র অনুযায়ী ε = -dΦ/dt।",
+        "difficulty": "medium",
+        "marks": 2,
+        "negativeMarks": 0.5,
+        "status": "approved",
+        "createdBy": "BOOTSTRAP_ADMIN_UID",
+        "updatedAt": 1732992000000
+      }
+    },
+    "cat_bangladesh": {
+      "q_bd_001": {
+        "id": "q_bd_001",
+        "categoryId": "cat_bangladesh",
+        "language": "bilingual",
+        "questionTextEn": "On which date is Independence Day observed in Bangladesh?",
+        "questionTextBn": "বাংলাদেশে কোন তারিখে স্বাধীনতা দিবস পালিত হয়?",
+        "options": {
+          "A": { "en": "21 February", "bn": "২১ ফেব্রুয়ারি" },
+          "B": { "en": "26 March", "bn": "২৬ মার্চ" },
+          "C": { "en": "16 December", "bn": "১৬ ডিসেম্বর" },
+          "D": { "en": "14 April", "bn": "১৪ এপ্রিল" }
+        },
+        "correctOption": "B",
+        "explanationEn": "26 March 1971 marks the declaration of independence of Bangladesh.",
+        "explanationBn": "১৯৭১ সালের ২৬ মার্চ বাংলাদেশের স্বাধীনতা ঘোষণা করা হয়।",
+        "difficulty": "easy",
+        "marks": 1,
+        "negativeMarks": 0,
+        "status": "approved",
+        "createdBy": "BOOTSTRAP_ADMIN_UID",
+        "updatedAt": 1732992000000
+      }
+    }
+  },
+  "highScores": {
+    "cat_physics": {
+      "SAMPLE_USER_UID": {
+        "uid": "SAMPLE_USER_UID",
+        "displayName": "Arafat Rahman",
+        "categoryId": "cat_physics",
+        "score": 2.75,
+        "totalMarks": 3,
+        "accuracy": 91.67,
+        "timeTakenSeconds": 78,
+        "achievedAt": 1732995600000
+      }
+    }
+  },
+  "userScores": {
+    "SAMPLE_USER_UID": {
+      "cat_physics": {
+        "categoryId": "cat_physics",
+        "bestScore": 2.75,
+        "totalMarks": 3,
+        "attempts": 2,
+        "updatedAt": 1732995600000
+      }
+    }
+  }
+}

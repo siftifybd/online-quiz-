@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">অনলাইন কুইজ</string>
+    <string name="app_tagline">শিখুন, অনুশীলন করুন এবং এগিয়ে যান</string>
+    <string name="nav_home">হোম</string>
+    <string name="nav_explore">বিষয়সমূহ</string>
+    <string name="nav_results">ফলাফল</string>
+    <string name="nav_notifications">নোটিশ</string>
+    <string name="nav_profile">প্রোফাইল</string>
+    <string name="sign_in_google">গুগল দিয়ে সাইন ইন করুন</string>
+    <string name="not_configured_provider">Firebase কনসোলে কনফিগার করা হয়নি</string>
+    <string name="notification_channel_id">online_quiz_updates</string>
+    <string name="notification_channel_name">পরীক্ষা ও ফলাফল</string>
+    <string name="notification_channel_desc">পরীক্ষার রিমাইন্ডার, প্রকাশিত ফলাফল এবং গুরুত্বপূর্ণ ঘোষণা</string>
+    <string name="auth_login">লগইন</string>
+    <string name="auth_register">রেজিস্ট্রেশন</string>
+    <string name="auth_forgot_password">পাসওয়ার্ড ভুলে গেছেন?</string>
+</resources>
