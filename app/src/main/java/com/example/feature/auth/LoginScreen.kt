@@ -55,6 +55,7 @@ import com.example.core.localization.AppLanguage
 import com.example.core.localization.LocalAppLanguage
 import com.example.core.localization.strings
 import com.example.core.theme.AcademicDisplayFont
+import com.example.data.model.BannerItem
 
 @Composable
 fun LoginScreen(
@@ -68,6 +69,8 @@ fun LoginScreen(
     onLoginClick: () -> Unit,
     onGoogleClick: () -> Unit,
     onFacebookClick: () -> Unit,
+    onGithubClick: () -> Unit = {},
+    authBanners: List<BannerItem> = emptyList(),
     onNavigateToRegister: () -> Unit
 ) {
     val s = strings()
@@ -132,86 +135,10 @@ fun LoginScreen(
 
                 Spacer(Modifier.height(4.dp))
 
-                LoginHeroIllustration()
-
-                Spacer(Modifier.height(4.dp))
-
-                // "Online Quiz" Two-Tone Branding
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
-                            append(s.brandOnline)
-                            append(" ")
-                        }
-                        withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.ExtraBold)) {
-                            append(s.brandQuiz)
-                        }
-                    },
-                    fontFamily = AcademicDisplayFont,
-                    fontSize = 31.sp,
-                    lineHeight = 36.sp,
-                    textAlign = TextAlign.Center
+                AuthHeroSlider(
+                    banners = authBanners,
+                    modifier = Modifier.testTag("auth_hero_slider")
                 )
-
-                Spacer(Modifier.height(4.dp))
-
-                // "Learn • Practice • Earn"
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
-                            append(s.mottoLearn)
-                            append("  •  ")
-                        }
-                        withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.Bold)) {
-                            append(s.mottoPractice)
-                        }
-                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
-                            append("  •  ")
-                            append(s.mottoEarn)
-                        }
-                    },
-                    fontFamily = AcademicDisplayFont,
-                    fontSize = 14.5.sp,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                Text(
-                    text = s.loginHeroSubtitle,
-                    color = Color(0xFFE6E9FF),
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                // 3-dot indicator matching reference mockup
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.40f))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.40f))
-                    )
-                }
 
                 Spacer(Modifier.height(6.dp))
             }
@@ -252,6 +179,14 @@ fun LoginScreen(
                             enabled = !uiState.isSubmitting,
                             onClick = onFacebookClick,
                             modifier = Modifier.testTag("login_facebook_button")
+                        )
+
+                        GithubFullWidthButton(
+                            text = s.continueWithGithub,
+                            isLoading = uiState.activeProvider == ActiveAuthProvider.GITHUB,
+                            enabled = !uiState.isSubmitting,
+                            onClick = onGithubClick,
+                            modifier = Modifier.testTag("login_github_button")
                         )
 
                         AuthOrDivider(text = s.orDivider)

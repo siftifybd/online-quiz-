@@ -62,15 +62,16 @@ class QuizSessionViewModel(
                     return@collect
                 }
                 while (true) {
-                    val left = ((expiresAtMillis - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                    val remMs = expiresAtMillis - System.currentTimeMillis()
+                    val left = if (remMs <= 0L) 0L else (remMs + 999L) / 1000L
                     _remainingSeconds.value = left
-                    if (left <= 0L) {
+                    if (remMs <= 0L) {
                         if (!_isSubmitting.value && _submittedResult.value == null) {
                             submitExam()
                         }
                         break
                     }
-                    delay(1000L)
+                    delay(minOf(250L, remMs))
                 }
             }
         }
@@ -91,6 +92,7 @@ class QuizSessionViewModel(
         answerPolicy: String,
         existingResponse: QuizResponse?
     ) {
+        if ((_remainingSeconds.value ?: 1L) <= 0L) return
         if (_isSubmitting.value || _savingQuestionId.value != null) return
         if (answerPolicy == "lock_on_first_select" && existingResponse?.locked == true) {
             _feedbackMessage.value = "Answer is already locked for this question."

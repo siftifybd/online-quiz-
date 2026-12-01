@@ -84,6 +84,7 @@ fun RegisterScreen(
     onRegisterClick: () -> Unit,
     onGoogleClick: () -> Unit,
     onFacebookClick: () -> Unit,
+    onGithubClick: () -> Unit = {},
     onNavigateToLogin: () -> Unit
 ) {
     val s = strings()
@@ -313,14 +314,14 @@ fun RegisterScreen(
                     modifier = Modifier.padding(vertical = 2.dp)
                 )
 
-                // Side-by-side Google & Facebook buttons
+                // Side-by-side Google, Facebook & GitHub buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AuthCompactSocialButton(
                         label = s.googleShort,
-                        isGoogle = true,
+                        brand = SocialBrand.GOOGLE,
                         isLoading = uiState.activeProvider == ActiveAuthProvider.GOOGLE,
                         enabled = !uiState.isSubmitting,
                         onClick = onGoogleClick,
@@ -330,13 +331,23 @@ fun RegisterScreen(
                     )
                     AuthCompactSocialButton(
                         label = s.facebookShort,
-                        isGoogle = false,
+                        brand = SocialBrand.FACEBOOK,
                         isLoading = uiState.activeProvider == ActiveAuthProvider.FACEBOOK,
                         enabled = !uiState.isSubmitting,
                         onClick = onFacebookClick,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("register_facebook_button")
+                    )
+                    AuthCompactSocialButton(
+                        label = s.githubShort,
+                        brand = SocialBrand.GITHUB,
+                        isLoading = uiState.activeProvider == ActiveAuthProvider.GITHUB,
+                        enabled = !uiState.isSubmitting,
+                        onClick = onGithubClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("register_github_button")
                     )
                 }
 

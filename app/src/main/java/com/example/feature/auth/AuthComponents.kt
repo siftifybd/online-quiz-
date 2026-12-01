@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -34,6 +36,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Visibility
@@ -47,8 +52,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,21 +69,33 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.LocalAppLanguage
+import com.example.core.localization.bilingualText
 import com.example.core.localization.strings
 import com.example.core.theme.AcademicDisplayFont
 import com.example.core.theme.LocalReduceMotion
+import com.example.data.model.BannerItem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+enum class SocialBrand { GOOGLE, FACEBOOK, GITHUB }
 
 object AuthPalette {
     val DeepNavy = Color(0xFF0A0A33)
@@ -474,9 +493,63 @@ fun FacebookFullWidthButton(
 }
 
 @Composable
+fun GithubFullWidthButton(
+    text: String,
+    isLoading: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled && !isLoading,
+        shape = RoundedCornerShape(26.dp),
+        color = Color(0xFF1B1F2A),
+        shadowElevation = 3.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .minimumInteractiveComponentSize()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Code,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = text,
+                    fontFamily = AcademicDisplayFont,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun AuthCompactSocialButton(
     label: String,
-    isGoogle: Boolean,
+    brand: SocialBrand,
     isLoading: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -486,8 +559,8 @@ fun AuthCompactSocialButton(
         onClick = onClick,
         enabled = enabled && !isLoading,
         shape = RoundedCornerShape(24.dp),
-        color = Color(0xFFFDFDFF),
-        border = BorderStroke(1.dp, AuthPalette.InputBorder),
+        color = if (brand == SocialBrand.GITHUB) Color(0xFF1F2430) else Color(0xFFFDFDFF),
+        border = if (brand == SocialBrand.GITHUB) null else BorderStroke(1.dp, AuthPalette.InputBorder),
         shadowElevation = 2.dp,
         modifier = modifier
             .height(48.dp)
@@ -496,7 +569,7 @@ fun AuthCompactSocialButton(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -504,27 +577,268 @@ fun AuthCompactSocialButton(
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
-                    color = AuthPalette.InputIconNavy
+                    color = if (brand == SocialBrand.GITHUB) Color.White else AuthPalette.InputIconNavy
                 )
             } else {
-                if (isGoogle) {
-                    AuthGoogleIcon(Modifier.size(20.dp))
-                } else {
-                    AuthFacebookBadgeIcon(
+                when (brand) {
+                    SocialBrand.GOOGLE -> AuthGoogleIcon(Modifier.size(18.dp))
+                    SocialBrand.FACEBOOK -> AuthFacebookBadgeIcon(
                         circleColor = Color(0xFF1877F2),
                         letterColor = Color.White,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(19.dp)
+                    )
+                    SocialBrand.GITHUB -> Icon(
+                        imageVector = Icons.Rounded.Code,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = label,
                     fontFamily = AcademicDisplayFont,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    color = AuthPalette.TitleNavy,
+                    fontSize = 12.5.sp,
+                    color = if (brand == SocialBrand.GITHUB) Color.White else AuthPalette.TitleNavy,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AuthHeroSlider(
+    banners: List<BannerItem>,
+    modifier: Modifier = Modifier
+) {
+    val s = strings()
+    val lang = LocalAppLanguage.current
+    val reduceMotion = LocalReduceMotion.current
+    val scope = rememberCoroutineScope()
+    val remoteSlides = remember(banners) { banners.take(3) }
+    val pageCount = if (remoteSlides.isEmpty()) 3 else remoteSlides.size
+    val pagerState = rememberPagerState(pageCount = { pageCount })
+
+    LaunchedEffect(pageCount, reduceMotion) {
+        if (pageCount > 1 && !reduceMotion) {
+            while (true) {
+                delay(4200L)
+                val next = (pagerState.currentPage + 1) % pageCount
+                pagerState.animateScrollToPage(next)
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxWidth()
+        ) { page ->
+            if (remoteSlides.isNotEmpty()) {
+                val item = remoteSlides[page]
+                val title = bilingualText(item.titleEn, item.titleBn, lang).first
+                val sub = bilingualText(item.subtitleEn, item.subtitleBn, lang).first
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.White.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(145.dp)
+                    ) {
+                        if (item.imageUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = item.imageUrl,
+                                contentDescription = title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(contentAlignment = Alignment.Center) {
+                                LoginHeroIllustration()
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = title.ifBlank { "${s.brandOnline} ${s.brandQuiz}" },
+                        fontFamily = AcademicDisplayFont,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 24.sp,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (sub.isNotBlank()) {
+                        Text(
+                            text = sub,
+                            color = Color(0xFFE6E9FF),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            } else {
+                when (page) {
+                    0 -> Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        LoginHeroIllustration()
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
+                                    append(s.brandOnline)
+                                    append(" ")
+                                }
+                                withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.ExtraBold)) {
+                                    append(s.brandQuiz)
+                                }
+                            },
+                            fontFamily = AcademicDisplayFont,
+                            fontSize = 31.sp,
+                            lineHeight = 36.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                    append(s.mottoLearn)
+                                    append("  •  ")
+                                }
+                                withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.Bold)) {
+                                    append(s.mottoPractice)
+                                }
+                                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                    append("  •  ")
+                                    append(s.mottoEarn)
+                                }
+                            },
+                            fontFamily = AcademicDisplayFont,
+                            fontSize = 14.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = s.loginHeroSubtitle,
+                            color = Color(0xFFE6E9FF),
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                    1 -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = AuthPalette.GoldAccent.copy(alpha = 0.22f),
+                            modifier = Modifier.size(72.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = AuthPalette.GoldAccent,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = s.aiAutoQuizTitle,
+                            fontFamily = AcademicDisplayFont,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 25.sp,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = s.aiAutoQuizSubtitle,
+                            color = Color(0xFFE6E9FF),
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
+                    else -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF10B981).copy(alpha = 0.24f),
+                            modifier = Modifier.size(72.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = Color(0xFF6EE7B7),
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${s.navWallet} & ${s.playQuizEarnTitle}",
+                            fontFamily = AcademicDisplayFont,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 25.sp,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "bKash • Nagad • Rocket • Upay  •  ${s.verifiedByFirebaseLabel}",
+                            color = Color(0xFFE6E9FF),
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(pageCount) { idx ->
+                val selected = pagerState.currentPage == idx
+                Box(
+                    modifier = Modifier
+                        .size(if (selected) 8.dp else 6.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.40f))
+                        .clickable {
+                            scope.launch { pagerState.animateScrollToPage(idx) }
+                        }
                 )
             }
         }

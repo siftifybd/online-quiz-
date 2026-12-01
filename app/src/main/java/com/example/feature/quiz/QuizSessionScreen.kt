@@ -68,6 +68,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.common.ErrorStateCard
@@ -127,13 +130,21 @@ fun QuizSessionScreen(
     val s = strings()
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val isOnline = rememberNetworkStatus(context)
 
-    // Enable FLAG_SECURE on exam screen
-    DisposableEffect(context) {
+    // Enforce FLAG_SECURE continuously across lifecycle resume states on exam screen
+    DisposableEffect(lifecycleOwner, context) {
         val window = (context as? Activity)?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
@@ -399,11 +410,12 @@ fun QuizSessionScreen(
                         options.forEach { (key, label) ->
                             val isSelected = currentResponse?.selectedOption == key
                             val isSavingThis = savingQuestionId == question.questionId
+                            val timeExpired = (remainingSeconds ?: 1L) <= 0L
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .minimumInteractiveComponentSize()
-                                    .clickable(enabled = !isQuestionLocked && !isSubmitting && savingQuestionId == null) {
+                                    .clickable(enabled = !isQuestionLocked && !isSubmitting && savingQuestionId == null && !timeExpired) {
                                         viewModel.selectOption(
                                             questionId = question.questionId,
                                             option = key,
