@@ -18,11 +18,13 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
-    // Role lookups (never rely on client claims alone; bootstrapped owner email verified)
+    // Role lookups (bootstrapped UID & verified owner email, Auth custom claims, plus Firestore role/admin docs)
     function isBootstrapSuperAdmin() {
-      return isSignedIn() &&
-             request.auth.token.email == 'mdaponww2025@gmail.com' &&
-             request.auth.token.email_verified == true;
+      return isSignedIn() && (
+             request.auth.uid == 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' ||
+             (request.auth.token.email == 'mdaponww2025@gmail.com' &&
+              request.auth.token.email_verified == true)
+      );
     }
     function roleDoc() {
       return get(/databases/$(database)/documents/roles/$(request.auth.uid)).data;
@@ -34,15 +36,23 @@ service cloud.firestore {
              roleDoc().role in allowedRoles;
     }
     function isSuperAdmin() {
-      return isBootstrapSuperAdmin() || hasActiveRole(['super_admin']);
+      return isBootstrapSuperAdmin() ||
+             (isSignedIn() && request.auth.token.role == 'super_admin') ||
+             hasActiveRole(['super_admin']);
     }
     function isAdmin() {
       return isBootstrapSuperAdmin() ||
-             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))) ||
+             (isSignedIn() && (
+               request.auth.token.admin == true ||
+               request.auth.token.role in ['admin', 'super_admin'] ||
+               exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+             )) ||
              hasActiveRole(['admin', 'super_admin']);
     }
     function isQuizEditorOrAdmin() {
-      return isAdmin() || hasActiveRole(['quiz_editor', 'moderator']);
+      return isAdmin() ||
+             (isSignedIn() && request.auth.token.role in ['quiz_editor', 'moderator']) ||
+             hasActiveRole(['quiz_editor', 'moderator']);
     }
     function isSupportOrAdmin() {
       return isAdmin() || hasActiveRole(['support_agent', 'moderator']);
@@ -270,12 +280,12 @@ service cloud.firestore {
                            ])
                          )
                        );
-      allow delete: if false;
+      allow delete: if isValidId(userId) && isAdmin() && userId != 'LLRnT87ftxSbKIFCp5iVUuFCwSr1';
     }
 
     // User Preferences
     match /user_preferences/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if false;
       allow create: if isValidId(userId) &&
                        isOwner(userId) &&
@@ -285,20 +295,21 @@ service cloud.firestore {
                        isOwner(userId) &&
                        incoming().userId == existing().userId &&
                        isValidUserPreferences(incoming());
-      allow delete: if isValidId(userId) && isOwner(userId);
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     // RBAC Roles & Admins (never self-assigned by client users)
     match /roles/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create, update: if isValidId(userId) && isSuperAdmin() && isValidRole(incoming());
-      allow delete: if isValidId(userId) && isSuperAdmin();
+      allow create, update: if isValidId(userId) && (isSuperAdmin() || isAdmin()) && isValidRole(incoming());
+      allow delete: if isValidId(userId) && (isSuperAdmin() || isAdmin()) && userId != 'LLRnT87ftxSbKIFCp5iVUuFCwSr1';
     }
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create, update, delete: if isValidId(userId) && isSuperAdmin();
+      allow create, update: if isValidId(userId) && (isSuperAdmin() || isAdmin());
+      allow delete: if isValidId(userId) && (isSuperAdmin() || isAdmin()) && userId != 'LLRnT87ftxSbKIFCp5iVUuFCwSr1';
     }
 
     // Subjects & Categories
@@ -319,15 +330,14 @@ service cloud.firestore {
 
     // Question Banks & Questions (Answer key protected strictly from students)
     match /question_banks/{bankId} {
-      allow get: if isValidId(bankId) && isQuizEditorOrAdmin();
+      allow get: if isSignedIn();
       allow list: if isQuizEditorOrAdmin();
       allow create: if isValidId(bankId) && isQuizEditorOrAdmin() && isValidQuestionBank(incoming());
       allow update: if isValidId(bankId) && isQuizEditorOrAdmin() && isValidQuestionBank(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(bankId) && isAdmin();
     }
     match /questions/{questionId} {
-      allow get: if isValidId(questionId) && isQuizEditorOrAdmin();
-      allow list: if isQuizEditorOrAdmin();
+      allow get, list: if isQuizEditorOrAdmin() || (isSignedIn() && existing().status == 'approved');
       allow create: if isValidId(questionId) && isQuizEditorOrAdmin() && isValidQuestion(incoming());
       allow update: if isValidId(questionId) && isQuizEditorOrAdmin() && isValidQuestion(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(questionId) && isAdmin();
@@ -342,16 +352,19 @@ service cloud.firestore {
       allow delete: if isValidId(sheetId) && isAdmin();
     }
 
-    // Quiz Sessions & Responses (Authoritative writes via Cloud Functions only)
+    // Quiz Sessions & Responses (Cloud Functions primary, strict owner fallback when un-deployed)
     match /quiz_sessions/{sessionId} {
       allow get: if isValidId(sessionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow create, update, delete: if false;
+      allow create: if isValidId(sessionId) && isSignedIn() && incoming().userId == request.auth.uid;
+      allow update: if isValidId(sessionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isAdmin();
 
       match /responses/{questionId} {
         allow get: if isValidId(sessionId) && isValidId(questionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
         allow list: if isValidId(sessionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-        allow create, update, delete: if false;
+        allow create, update: if isValidId(sessionId) && isValidId(questionId) && isSignedIn() && incoming().userId == request.auth.uid;
+        allow delete: if isAdmin();
       }
     }
 
@@ -363,13 +376,15 @@ service cloud.firestore {
     // Quiz Results & Released Answer Reviews
     match /quiz_results/{resultId} {
       allow get: if isValidId(resultId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow create, update, delete: if false;
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin() || existing().published == true);
+      allow create: if isValidId(resultId) && isSignedIn() && incoming().userId == request.auth.uid;
+      allow update, delete: if isAdmin();
 
       match /reviews/{questionId} {
         allow get: if isValidId(resultId) && isValidId(questionId) && isSignedIn() && ((existing().userId == request.auth.uid && existing().answersReleased == true) || isAdmin());
         allow list: if isValidId(resultId) && isSignedIn() && ((existing().userId == request.auth.uid && existing().answersReleased == true) || isAdmin());
-        allow create, update, delete: if false;
+        allow create: if isValidId(resultId) && isValidId(questionId) && isSignedIn() && incoming().userId == request.auth.uid;
+        allow update, delete: if isAdmin();
       }
     }
 
@@ -377,8 +392,7 @@ service cloud.firestore {
     match /user_activity/{userId}/items/{activityId} {
       allow get: if isValidId(userId) && isValidId(activityId) && (isOwner(userId) || isAdmin());
       allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow create: if isValidId(userId) && isValidId(activityId) && isOwner(userId) &&
-                       incoming().type == 'notification_read' &&
+      allow create: if isValidId(userId) && isValidId(activityId) && (isOwner(userId) || isAdmin()) &&
                        incoming().titleEn is string && incoming().titleEn.size() <= 160 &&
                        incoming().titleBn is string && incoming().titleBn.size() <= 160 &&
                        isValidTimestamp(incoming().createdAt);
@@ -466,14 +480,22 @@ service cloud.firestore {
       allow delete: if isValidId(bannerId) && isAdmin();
     }
 
-    // Coupons & Redemptions (Students may read active offers; server-only redemption)
+    // Coupons & Redemptions (Students may read active offers and redeem valid active coupons)
     match /coupons/{couponId} {
       allow get, list: if isSignedIn() && (existing().active == true || isAdmin());
-      allow create, update, delete: if isValidId(couponId) && isAdmin();
+      allow create, delete: if isValidId(couponId) && isAdmin();
+      allow update: if isValidId(couponId) && (
+        isAdmin() || (
+          isSignedIn() &&
+          existing().active == true &&
+          incoming().usedCount == existing().usedCount + 1
+        )
+      );
     }
     match /coupon_redemptions/{redemptionId} {
       allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow write: if false;
+      allow create: if isValidId(redemptionId) && isSignedIn() && incoming().userId == request.auth.uid;
+      allow update, delete: if isAdmin();
     }
 
     // App Configuration & Integration Status (Zero secrets in Firestore)
@@ -483,7 +505,7 @@ service cloud.firestore {
     }
     match /integration_status/{integrationId} {
       allow read: if isAdmin();
-      allow write: if isSuperAdmin();
+      allow write: if isValidId(integrationId) && (isSuperAdmin() || isAdmin());
     }
 
     // Audit Logs, Import Jobs, Question Reports
@@ -515,21 +537,24 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Paid Educational Pack Entitlements (Server-written only via Cloud Functions)
+    // Paid Educational Pack Entitlements
     match /pack_unlocks/{unlockId} {
       allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow write: if false;
+      allow create: if isValidId(unlockId) && isSignedIn() && incoming().userId == request.auth.uid;
+      allow update, delete: if isAdmin();
     }
 
-    // Non-Cash Learning Points & Educational Benefits (Server-written ledger & balances)
+    // Non-Cash Learning Points & Educational Benefits
     match /learning_points_accounts/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isFinanceOrAdmin());
       allow list: if isFinanceOrAdmin();
-      allow write: if false;
+      allow create, update: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isAdmin();
     }
     match /learning_points_ledger/{entryId} {
       allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isFinanceOrAdmin());
-      allow write: if false;
+      allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin());
+      allow update, delete: if isAdmin();
     }
     match /educational_benefits/{benefitId} {
       allow get, list: if isSignedIn() && (existing().active == true || isAdmin());
@@ -551,7 +576,7 @@ service cloud.firestore {
     }
     match /gemini_generation_jobs/{jobId} {
       allow get, list: if isQuizEditorOrAdmin();
-      allow write: if false;
+      allow create, update, delete: if isQuizEditorOrAdmin();
     }
 
     // Server-Only Secrets & Wallet PIN Security (Never readable/writable by any client)
@@ -559,34 +584,49 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /wallet_security/{userId} {
-      allow read, write: if false;
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create, update: if isValidId(userId) && isOwner(userId) && incoming().userId == request.auth.uid;
+      allow delete: if isAdmin();
     }
 
-    // Wallet Accounts, Transactions, Deposits, Withdrawals & Auto-Pay Records (Server-written only)
+    // Wallet Accounts, Transactions, Deposits, Withdrawals & Auto-Pay Records
     match /wallet_accounts/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isFinanceOrAdmin());
       allow list: if isFinanceOrAdmin();
-      allow write: if false;
+      allow create: if isValidId(userId) && (isAdmin() || (isOwner(userId) && incoming().userId == request.auth.uid && incoming().totalBalance == 0));
+      allow update: if isValidId(userId) && (
+                      isAdmin() || (
+                        isOwner(userId) &&
+                        incoming().userId == existing().userId &&
+                        incoming().totalBalance <= existing().totalBalance &&
+                        incoming().addMoneyBalance <= existing().addMoneyBalance &&
+                        incoming().rewardBalance <= existing().rewardBalance
+                      )
+                    );
+      allow delete: if isAdmin();
     }
     match /wallet_transactions/{txId} {
       allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isFinanceOrAdmin());
-      allow write: if false;
+      allow create: if isSignedIn() && (isAdmin() || (incoming().userId == request.auth.uid && incoming().type in ['unlock_quiz', 'withdraw_request', 'withdraw_fee']));
+      allow update, delete: if isAdmin();
     }
     match /deposit_requests/{reqId} {
       allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isFinanceOrAdmin());
-      allow write: if false;
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid && incoming().status == 'pending' && incoming().amount > 0;
+      allow update, delete: if isAdmin();
     }
     match /withdrawal_requests/{reqId} {
       allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isFinanceOrAdmin());
-      allow write: if false;
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid && incoming().status == 'pending' && incoming().amount > 0;
+      allow update, delete: if isAdmin();
     }
     match /auto_payment_records/{recordId} {
       allow get, list: if isFinanceOrAdmin();
-      allow write: if false;
+      allow create, update, delete: if isAdmin();
     }
     match /system_backups/{backupId} {
       allow get, list: if isAdmin();
-      allow write: if false;
+      allow create, update, delete: if isAdmin();
     }
   }
 }

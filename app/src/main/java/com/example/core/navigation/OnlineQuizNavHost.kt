@@ -1,33 +1,43 @@
 package com.example.core.navigation
 
-import android.app.Application
+import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +50,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -56,6 +70,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.core.common.UiState
+import com.example.core.common.dismissFocusAndTextToolbar
 import com.example.core.localization.strings
 import com.example.core.notifications.OnlineQuizMessagingService
 import com.example.data.local.LocalSettings
@@ -68,6 +83,7 @@ import com.example.data.remote.FunctionsRepository
 import com.example.data.remote.QuizRepository
 import com.example.feature.activity.ActivityScreen
 import com.example.feature.activity.NotificationsScreen
+import com.example.feature.admin.AdminPanelScreen
 import com.example.feature.auth.AccountBlockedScreen
 import com.example.feature.auth.ActiveAuthProvider
 import com.example.feature.auth.AuthViewModel
@@ -136,6 +152,8 @@ fun OnlineQuizRoot(
     initialDeepLinkSheetCode: String?
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
@@ -163,6 +181,17 @@ fun OnlineQuizRoot(
     var autoSignInAttempted by remember { mutableStateOf(false) }
     var authDestination by remember { mutableStateOf(UnauthenticatedDestination.LOGIN) }
     val currentUser by authRepository.observeAuthState().collectAsStateWithLifecycle(initialValue = authRepository.currentUser)
+
+    LaunchedEffect(currentUser?.uid, authDestination) {
+        dismissFocusAndTextToolbar(focusManager, textToolbar)
+    }
+
+    val authSliderRepo = remember(context) {
+        QuizRepository(FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id)))
+    }
+    val authBanners by remember(authSliderRepo) {
+        authSliderRepo.observeAuthBanners()
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     LaunchedEffect(splashDone) {
         if (splashDone && !autoSignInAttempted && currentUser == null) {
@@ -214,6 +243,17 @@ fun OnlineQuizRoot(
         )
     }
 
+    fun triggerGithubLogin() {
+        val activity = context as? Activity
+        if (activity == null) {
+            authViewModel.onExternalProviderError(AuthErrorCode.PROVIDER_NOT_CONFIGURED, null, settings.language)
+            return
+        }
+        scope.launch {
+            authViewModel.signInWithGitHub(activity, settings.language)
+        }
+    }
+
     fun performSignOut() {
         authViewModel.clearSensitiveFields()
         authDestination = UnauthenticatedDestination.LOGIN
@@ -243,6 +283,7 @@ fun OnlineQuizRoot(
             when (destination) {
                 UnauthenticatedDestination.LOGIN -> LoginScreen(
                     uiState = authUiState,
+                    authBanners = authBanners,
                     onSelectLanguage = { lang -> scope.launch { preferencesRepository.setLanguage(lang) } },
                     onEmailChanged = authViewModel::onLoginEmailChanged,
                     onPasswordChanged = authViewModel::onLoginPasswordChanged,
@@ -256,6 +297,7 @@ fun OnlineQuizRoot(
                     onLoginClick = { authViewModel.submitEmailLogin(settings.language) },
                     onGoogleClick = ::triggerGoogleSignIn,
                     onFacebookClick = ::triggerFacebookLogin,
+                    onGithubClick = ::triggerGithubLogin,
                     onNavigateToRegister = {
                         authViewModel.clearBanner()
                         authDestination = UnauthenticatedDestination.REGISTER
@@ -263,6 +305,7 @@ fun OnlineQuizRoot(
                 )
                 UnauthenticatedDestination.REGISTER -> RegisterScreen(
                     uiState = authUiState,
+                    authBanners = authBanners,
                     onBack = {
                         authViewModel.clearBanner()
                         authDestination = UnauthenticatedDestination.LOGIN
@@ -279,6 +322,7 @@ fun OnlineQuizRoot(
                     onRegisterClick = { authViewModel.submitEmailRegistration(settings.language) },
                     onGoogleClick = ::triggerGoogleSignIn,
                     onFacebookClick = ::triggerFacebookLogin,
+                    onGithubClick = ::triggerGithubLogin,
                     onNavigateToLogin = {
                         authViewModel.clearBanner()
                         authDestination = UnauthenticatedDestination.LOGIN
@@ -331,6 +375,9 @@ private fun AuthenticatedAppShell(
     settings: LocalSettings,
     preferencesRepository: PreferencesRepository,
     initialDeepLinkSheetCode: String?,
+    isStudentPreviewMode: Boolean = false,
+    studentPreviewLabel: String? = null,
+    onExitStudentPreview: (() -> Unit)? = null,
     onSignOut: () -> Unit
 ) {
     val s = strings()
@@ -338,17 +385,18 @@ private fun AuthenticatedAppShell(
     val scope = rememberCoroutineScope()
 
     val appViewModel: AppViewModel = viewModel(
-        key = currentUserId,
+        key = "${currentUserId}_${if (isStudentPreviewMode) "preview" else "direct"}",
         factory = viewModelFactory {
             initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) as Application
+                val app = checkNotNull(this[APPLICATION_KEY])
                 val dbId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(dbId)
                 AppViewModel(
                     repository = QuizRepository(db),
-                    functionsRepository = FunctionsRepository(),
+                    functionsRepository = FunctionsRepository(context = app),
                     currentUserId = currentUserId,
-                    initialLanguageCode = settings.language.code
+                    initialLanguageCode = settings.language.code,
+                    isStudentPreviewMode = isStudentPreviewMode
                 )
             }
         }
@@ -386,16 +434,151 @@ private fun AuthenticatedAppShell(
     val learningPointsLedger by appViewModel.learningPointsLedger.collectAsStateWithLifecycle()
     val educationalBenefits by appViewModel.educationalBenefits.collectAsStateWithLifecycle()
     val activeCoupons by appViewModel.activeCoupons.collectAsStateWithLifecycle()
+    val isAdmin by appViewModel.isAdmin.collectAsStateWithLifecycle()
+    val walletConfig by appViewModel.walletConfig.collectAsStateWithLifecycle()
+    val walletAccount by appViewModel.walletAccount.collectAsStateWithLifecycle()
+    val walletTransactions by appViewModel.walletTransactions.collectAsStateWithLifecycle()
+    val depositRequests by appViewModel.depositRequests.collectAsStateWithLifecycle()
+    val withdrawalRequests by appViewModel.withdrawalRequests.collectAsStateWithLifecycle()
+    val allBannersAdmin by appViewModel.allBannersAdmin.collectAsStateWithLifecycle()
+    val allDepositsAdmin by appViewModel.allDepositsAdmin.collectAsStateWithLifecycle()
+    val allWithdrawalsAdmin by appViewModel.allWithdrawalsAdmin.collectAsStateWithLifecycle()
+    val autoPaymentRecordsAdmin by appViewModel.autoPaymentRecordsAdmin.collectAsStateWithLifecycle()
+    val systemBackupsAdmin by appViewModel.systemBackupsAdmin.collectAsStateWithLifecycle()
+    val integrationStatusesAdmin by appViewModel.integrationStatusesAdmin.collectAsStateWithLifecycle()
+    val adminGeneratedQuizResult by appViewModel.adminGeneratedQuizResult.collectAsStateWithLifecycle()
+    val adminSolvedQuestion by appViewModel.adminSolvedQuestion.collectAsStateWithLifecycle()
+    val adminUsers by appViewModel.adminUsers.collectAsStateWithLifecycle()
+    val allSubjectsAdmin by appViewModel.allSubjectsAdmin.collectAsStateWithLifecycle()
+    val allQuizSheetsAdmin by appViewModel.allQuizSheetsAdmin.collectAsStateWithLifecycle()
+    val allSupportTicketsAdmin by appViewModel.allSupportTicketsAdmin.collectAsStateWithLifecycle()
+    val exportedDataSummary by appViewModel.exportedDataSummary.collectAsStateWithLifecycle()
     val leaderboardState by appViewModel.leaderboardState.collectAsStateWithLifecycle()
     val uploadProgress by appViewModel.uploadProgress.collectAsStateWithLifecycle()
     val actionMessage by appViewModel.actionMessage.collectAsStateWithLifecycle()
     val isBusy by appViewModel.isBusy.collectAsStateWithLifecycle()
+
+    val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
+    val impersonatedStudentUser by appViewModel.impersonatedStudentUser.collectAsStateWithLifecycle()
+
+    LaunchedEffect(isAdmin, impersonatedStudentUser?.uid) {
+        dismissFocusAndTextToolbar(focusManager, textToolbar)
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(actionMessage) {
         val msg = actionMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         appViewModel.clearActionMessage()
+    }
+
+    if (isAdmin && !isStudentPreviewMode) {
+        val targetStudent = impersonatedStudentUser
+        if (targetStudent != null) {
+            BackHandler { appViewModel.exitStudentUserPreview() }
+            androidx.compose.runtime.key("student_preview_${targetStudent.uid}") {
+                AuthenticatedAppShell(
+                    currentUserId = targetStudent.uid,
+                    settings = settings,
+                    preferencesRepository = preferencesRepository,
+                    initialDeepLinkSheetCode = null,
+                    isStudentPreviewMode = true,
+                    studentPreviewLabel = targetStudent.displayName.ifBlank {
+                        targetStudent.email.ifBlank { targetStudent.uid }
+                    },
+                    onExitStudentPreview = { appViewModel.exitStudentUserPreview() },
+                    onSignOut = onSignOut
+                )
+            }
+            return
+        }
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { adminPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(adminPadding),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Box(modifier = Modifier.widthIn(max = 900.dp).fillMaxSize()) {
+                    AdminPanelScreen(
+                        publicConfig = publicConfig,
+                        walletConfig = walletConfig,
+                        deposits = allDepositsAdmin,
+                        withdrawals = allWithdrawalsAdmin,
+                        autoPayments = autoPaymentRecordsAdmin,
+                        banners = allBannersAdmin,
+                        backups = systemBackupsAdmin,
+                        integrations = integrationStatusesAdmin,
+                        generatedQuizResult = adminGeneratedQuizResult,
+                        solvedSingleQuestion = adminSolvedQuestion,
+                        isBusy = isBusy,
+                        onReviewDeposit = appViewModel::reviewDepositAdmin,
+                        onReviewWithdrawal = appViewModel::reviewWithdrawalAdmin,
+                        onSaveWalletConfig = appViewModel::saveWalletConfigAdmin,
+                        onAddAutoPayRecord = appViewModel::addAutoPaymentRecordAdmin,
+                        onCreateBanner = appViewModel::uploadBannerAndCreate,
+                        onDeleteBanner = appViewModel::deleteBannerAdmin,
+                        onGrantAdminByEmail = appViewModel::grantAdminByEmail,
+                        onConfigureBackup = appViewModel::configureFirebaseBackup,
+                        onRunBackupSync = appViewModel::runFirebaseBackupSyncNow,
+                        onTestOrSaveIntegration = appViewModel::testOrSaveIntegrationKey,
+                        onRemoveIntegration = appViewModel::removeIntegrationKey,
+                        onGenerateAndSolveQuiz = appViewModel::generateAndSolveQuizAdmin,
+                        onSolveCustomQuestion = appViewModel::solveCustomQuestionAdmin,
+                        onClearAiResults = appViewModel::clearAdminAiResults,
+                        users = adminUsers,
+                        subjects = allSubjectsAdmin,
+                        quizSheets = allQuizSheetsAdmin,
+                        supportTickets = allSupportTicketsAdmin,
+                        onRefreshUsers = appViewModel::loadAdminUsersAdmin,
+                        onGrantOrRevokeAdmin = appViewModel::grantAdminByEmailOrUid,
+                        onSetUserBanned = appViewModel::setUserBannedAdmin,
+                        onDeleteUser = appViewModel::deleteUserAdmin,
+                        onCreateSubject = appViewModel::createSubjectAdmin,
+                        onToggleSubjectArchived = appViewModel::toggleSubjectArchivedAdmin,
+                        onCreateManualQuiz = appViewModel::createManualQuizAdmin,
+                        onToggleQuizStatus = appViewModel::toggleQuizSheetStatusAdmin,
+                        onReplySupportTicket = appViewModel::replySupportTicketAdmin,
+                        onPublishAnnouncement = appViewModel::publishAnnouncementAdmin,
+                        onSavePublicSettings = appViewModel::updateAppPublicConfigAdmin,
+                        onLoginAsUser = appViewModel::loginAsStudentUser,
+                        onSignOut = onSignOut
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val maintenanceConfig = publicConfig
+    if (maintenanceConfig?.maintenanceMode == true && !isAdmin) {
+        Surface(modifier = Modifier.fillMaxSize().testTag("maintenance_mode_screen")) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(Icons.Rounded.Build, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
+                Text(s.maintenanceModeLabel, style = MaterialTheme.typography.headlineSmall)
+                val msg = if (settings.language.code == "bn") {
+                    maintenanceConfig.maintenanceMessageBn.ifBlank { maintenanceConfig.maintenanceMessageEn }
+                } else {
+                    maintenanceConfig.maintenanceMessageEn.ifBlank { maintenanceConfig.maintenanceMessageBn }
+                }
+                if (msg.isNotBlank()) {
+                    Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedButton(onClick = onSignOut) {
+                    Text(s.signOutBtn)
+                }
+            }
+        }
+        return
     }
 
     val navController = rememberNavController()
@@ -425,18 +608,21 @@ private fun AuthenticatedAppShell(
         }
     }
 
-    val unreadCount = (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
     val tabs = listOf(
         BottomTab(Routes.HOME, Icons.Rounded.Home, s.navHome, "tab_home"),
         BottomTab(Routes.EXPLORE, Icons.Rounded.Explore, s.navExplore, "tab_explore"),
+        BottomTab(Routes.WALLET, Icons.Rounded.AccountBalanceWallet, s.navWallet, "tab_wallet"),
         BottomTab(Routes.RESULTS, Icons.Rounded.EmojiEvents, s.navResults, "tab_results"),
-        BottomTab(Routes.NOTIFICATIONS, Icons.Rounded.Notifications, s.navNotifications, "tab_notifications"),
         BottomTab(Routes.PROFILE, Icons.Rounded.Person, s.navProfile, "tab_profile")
     )
 
     val navBackStack by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStack?.destination?.route
     val showPrimaryBar = currentRoute in tabs.map { it.route }
+
+    LaunchedEffect(currentRoute) {
+        dismissFocusAndTextToolbar(focusManager, textToolbar)
+    }
 
     fun navigateTopTab(route: String) {
         navController.navigate(route) {
@@ -481,15 +667,7 @@ private fun AuthenticatedAppShell(
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateTopTab(tab.route) },
-                                icon = {
-                                    if (tab.route == Routes.NOTIFICATIONS && unreadCount > 0) {
-                                        BadgedBox(badge = { Badge { Text(unreadCount.toString()) } }) {
-                                            Icon(tab.icon, contentDescription = tab.label)
-                                        }
-                                    } else {
-                                        Icon(tab.icon, contentDescription = tab.label)
-                                    }
-                                },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = { Text(tab.label) },
                                 modifier = Modifier.testTag(tab.tag)
                             )
@@ -498,11 +676,50 @@ private fun AuthenticatedAppShell(
                 }
             }
         ) { padding ->
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
             ) {
+                if (isStudentPreviewMode && studentPreviewLabel != null && onExitStudentPreview != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("student_preview_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${s.studentPortalSessionBanner}: $studentPreviewLabel",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = onExitStudentPreview,
+                                modifier = Modifier.testTag("exit_student_preview_btn")
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                                androidx.compose.foundation.layout.Spacer(Modifier.width(4.dp))
+                                Text(s.backToAdminPortalBtn, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                ) {
                 if (showPrimaryBar && useRail) {
                     NavigationRail {
                         tabs.forEach { tab ->
@@ -539,6 +756,8 @@ private fun AuthenticatedAppShell(
                                 announcements = announcements,
                                 activeSessions = userSessions,
                                 packUnlocks = packUnlocks,
+                                walletBalance = walletAccount.totalBalance,
+                                isAdmin = isAdmin,
                                 onOpenExplore = { subjId ->
                                     exploreSubjectFilter = subjId
                                     navigateTopTab(Routes.EXPLORE)
@@ -547,11 +766,12 @@ private fun AuthenticatedAppShell(
                                 onResumeSession = { session -> navController.navigate("quiz_session/${session.id}") },
                                 onOpenResults = { navigateTopTab(Routes.RESULTS) },
                                 onOpenActivity = { navController.navigate(Routes.ACTIVITY) },
-                                onOpenNotifications = { navigateTopTab(Routes.NOTIFICATIONS) },
+                                onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                                 onOpenProfile = { navigateTopTab(Routes.PROFILE) },
                                 onOpenSupport = { navController.navigate(Routes.SUPPORT) },
-                                onOpenWallet = { navController.navigate(Routes.WALLET) },
-                                onOpenLeaderboard = { navController.navigate(Routes.LEADERBOARD) }
+                                onOpenWallet = { navigateTopTab(Routes.WALLET) },
+                                onOpenLeaderboard = { navController.navigate(Routes.LEADERBOARD) },
+                                onOpenQrScanner = { navController.navigate(Routes.QR_SCANNER) }
                             )
                         }
 
@@ -592,6 +812,8 @@ private fun AuthenticatedAppShell(
                                     packUnlocks = packUnlocks,
                                     publicConfig = publicConfig,
                                     learningPointsAccount = learningPointsAccount,
+                                    walletBalance = walletAccount.totalBalance,
+                                    walletEnabled = walletConfig.walletEnabled && (publicConfig?.walletEnabled != false),
                                     isBusy = isBusy,
                                     onBack = { navController.popBackStack() },
                                     onStartQuiz = {
@@ -602,6 +824,9 @@ private fun AuthenticatedAppShell(
                                     onRedeemCoupon = { code -> appViewModel.redeemCoupon(code) },
                                     onUnlockWithPoints = { targetId ->
                                         appViewModel.redeemLearningBenefit(sheetId = targetId)
+                                    },
+                                    onUnlockWithWallet = { targetId ->
+                                        appViewModel.unlockWithWallet(targetId)
                                     }
                                 )
                             }
@@ -613,11 +838,11 @@ private fun AuthenticatedAppShell(
                                 key = "$currentUserId:$sessionId",
                                 factory = viewModelFactory {
                                     initializer {
-                                        val app = checkNotNull(this[APPLICATION_KEY]) as Application
+                                        val app = checkNotNull(this[APPLICATION_KEY])
                                         val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
                                         QuizSessionViewModel(
                                             repository = QuizRepository(db),
-                                            functionsRepository = FunctionsRepository(),
+                                            functionsRepository = FunctionsRepository(context = app),
                                             sessionId = sessionId,
                                             currentUserId = currentUserId
                                         )
@@ -699,6 +924,7 @@ private fun AuthenticatedAppShell(
                         composable(Routes.NOTIFICATIONS) {
                             NotificationsScreen(
                                 notificationsState = notificationsState,
+                                onBack = { navController.popBackStack() },
                                 onMarkRead = { appViewModel.markNotificationRead(it) },
                                 onMarkAllRead = { appViewModel.markAllNotificationsRead(it) },
                                 onArchiveNotification = { appViewModel.archiveNotification(it) },
@@ -720,6 +946,12 @@ private fun AuthenticatedAppShell(
                             WalletScreen(
                                 ledgerState = rewardLedgerState,
                                 publicConfig = publicConfig,
+                                userDisplayName = profile?.effectiveName.orEmpty(),
+                                walletConfig = walletConfig,
+                                walletAccount = walletAccount,
+                                walletTransactions = walletTransactions,
+                                depositRequests = depositRequests,
+                                withdrawalRequests = withdrawalRequests,
                                 learningPointsAccount = learningPointsAccount,
                                 learningPointsLedger = learningPointsLedger,
                                 educationalBenefits = educationalBenefits,
@@ -727,9 +959,14 @@ private fun AuthenticatedAppShell(
                                 activeCoupons = activeCoupons,
                                 sheets = sheets,
                                 isBusy = isBusy,
-                                onBack = { navController.popBackStack() },
+                                onBack = { navigateTopTab(Routes.HOME) },
+                                onRefreshWallet = { appViewModel.refreshWalletDashboard() },
+                                onPlayQuizClick = { navigateTopTab(Routes.EXPLORE) },
                                 onRedeemCoupon = { appViewModel.redeemCoupon(it) },
-                                onRedeemBenefit = { benefitId -> appViewModel.redeemLearningBenefit(benefitId = benefitId) }
+                                onRedeemBenefit = { benefitId -> appViewModel.redeemLearningBenefit(benefitId = benefitId) },
+                                onSubmitDeposit = appViewModel::submitDeposit,
+                                onSavePayoutPin = appViewModel::saveWithdrawPinAndAccount,
+                                onSubmitWithdraw = appViewModel::submitWithdraw
                             )
                         }
 
@@ -738,6 +975,9 @@ private fun AuthenticatedAppShell(
                                 userProfileState = profileState,
                                 resultsState = resultsState,
                                 publicConfig = publicConfig,
+                                isAdmin = isAdmin,
+                                exportedDataSummary = exportedDataSummary,
+                                onDismissExportSummary = appViewModel::clearExportedDataSummary,
                                 onUpdateProfile = { name, phone ->
                                     appViewModel.updateProfile(name, phone, settings.language.code)
                                 },
@@ -745,7 +985,7 @@ private fun AuthenticatedAppShell(
                                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                                 onOpenSupport = { navController.navigate(Routes.SUPPORT) },
                                 onOpenActivity = { navController.navigate(Routes.ACTIVITY) },
-                                onOpenWallet = { navController.navigate(Routes.WALLET) },
+                                onOpenWallet = { navigateTopTab(Routes.WALLET) },
                                 onOpenLeaderboard = { navController.navigate(Routes.LEADERBOARD) },
                                 onExportData = { appViewModel.requestDataExport() },
                                 onRequestDeleteAccount = { appViewModel.requestAccountDeletion() },
@@ -853,6 +1093,7 @@ private fun AuthenticatedAppShell(
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -183,6 +183,13 @@ class OnlineQuizRobolectricTest {
             language = "en"
         )
         assertEquals(false, com.google.firebase.messaging.FirebaseMessaging.getInstance().isAutoInitEnabled)
+
+        // Legacy com.google.firebase.iid.FirebaseInstanceId must not be present, and FirebaseFunctions must initialize cleanly
+        val legacyIidPresent = runCatching {
+            Class.forName("com.google.firebase.iid.FirebaseInstanceId")
+        }.isSuccess
+        assertEquals(false, legacyIidPresent)
+        assertNotNull(com.google.firebase.functions.FirebaseFunctions.getInstance("asia-southeast1"))
     }
 
     @Test

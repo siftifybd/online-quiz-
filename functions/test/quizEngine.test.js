@@ -315,5 +315,12 @@ test("wallet deposit, withdraw split, refund, purchase, and quiz reward math", (
   );
 });
 
-
-
+test("resolveAdminRoleFromRtdbValue handles RTDB boolean true and structured admin objects", () => {
+  assert.equal(engine.BOOTSTRAP_SUPER_ADMIN_UID, "LLRnT87ftxSbKIFCp5iVUuFCwSr1");
+  assert.equal(engine.resolveAdminRoleFromRtdbValue(true), "super_admin");
+  assert.equal(engine.resolveAdminRoleFromRtdbValue(false), null);
+  assert.equal(engine.resolveAdminRoleFromRtdbValue(null), null);
+  assert.equal(engine.resolveAdminRoleFromRtdbValue({ active: true, role: "admin" }), "admin");
+  assert.equal(engine.resolveAdminRoleFromRtdbValue({ active: true, role: "quiz_editor" }), "quiz_editor");
+  assert.equal(engine.resolveAdminRoleFromRtdbValue({ active: false, role: "admin" }), null);
+});

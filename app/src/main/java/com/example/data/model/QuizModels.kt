@@ -597,4 +597,51 @@ data class IntegrationStatusItem(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+data class AdminSolvedQuestionItem(
+    val number: Int = 0,
+    val id: String = "",
+    val questionTextEn: String = "",
+    val questionTextBn: String = "",
+    val optionAEn: String = "",
+    val optionBEn: String = "",
+    val optionCEn: String = "",
+    val optionDEn: String = "",
+    val correctOption: String = "",
+    val explanationEn: String = "",
+    val explanationBn: String = ""
+)
+
+@Keep
+data class AdminGeneratedQuizResult(
+    val sheetId: String = "",
+    val sheetCode: String = "",
+    val subjectId: String = "",
+    val bankId: String = "",
+    val title: String = "",
+    val status: String = "published",
+    val questionCount: Int = 0,
+    val solvedQuestions: List<AdminSolvedQuestionItem> = emptyList()
+)
+
+@Keep
+data class AdminSolvedSingleQuestion(
+    val correctOption: String = "",
+    val answerText: String = "",
+    val explanationEn: String = "",
+    val explanationBn: String = ""
+)
+
+@Keep
+data class AdminManagedUser(
+    val uid: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val photoUrl: String = "",
+    val role: String = "user",
+    val status: String = "active",
+    val emailVerified: Boolean = false,
+    val disabled: Boolean = false,
+    val createdAtMs: Long = 0L
+)
 

@@ -474,6 +474,14 @@ fun ResultDetailScreen(
                 contentColor = if (result.passed) QuizSemanticColors.Correct else MaterialTheme.colorScheme.onErrorContainer
             )
 
+            if (result.rewardEarnedBdt > 0.0) {
+                StatusBadge(
+                    label = "${s.rewardWonLabel}: ${com.example.core.localization.formatBdtPrice(result.rewardEarnedBdt, lang)}",
+                    containerColor = QuizSemanticColors.Correct.copy(alpha = 0.16f),
+                    contentColor = QuizSemanticColors.Correct
+                )
+            }
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard(s.correctLabel, formatNumberForLanguage(result.correctCount, lang), Modifier.weight(1f))
                 StatCard(s.incorrectLabel, formatNumberForLanguage(result.incorrectCount, lang), Modifier.weight(1f))

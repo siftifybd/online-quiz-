@@ -370,7 +370,7 @@ fun SupportChatScreen(
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                     ) {
                                                         Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                                        Text(msg.attachmentName ?: "Document.pdf", style = MaterialTheme.typography.labelMedium)
+                                                        Text(msg.attachmentName, style = MaterialTheme.typography.labelMedium)
                                                     }
                                                 }
                                             } else {

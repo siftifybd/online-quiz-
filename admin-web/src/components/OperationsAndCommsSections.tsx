@@ -637,6 +637,7 @@ export function BannersSection({ p }: { p: AdminSharedProps }) {
   const [titleBn, setTitleBn] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [deepLink, setDeepLink] = useState("onlinequiz://quiz/QZ2026");
+  const [placement, setPlacement] = useState<"home" | "auth">("home");
   const [startAtInput, setStartAtInput] = useState("");
   const [endAtInput, setEndAtInput] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -655,7 +656,7 @@ export function BannersSection({ p }: { p: AdminSharedProps }) {
         reader.readAsDataURL(file);
       });
       const fn = httpsCallable(functions, "uploadPublicBannerImage");
-      const res: any = await fn({ imageBase64: base64, name: file.name });
+      const res: any = await fn({ base64Image: base64, name: file.name });
       setImageUrl(res.data?.url || "");
       p.notify("Banner image uploaded via ImageBB");
     } catch (err: any) {
@@ -672,10 +673,11 @@ export function BannersSection({ p }: { p: AdminSharedProps }) {
     await addDoc(collection(db, "banners"), {
       titleEn: titleEn.trim(),
       titleBn: titleBn.trim() || titleEn.trim(),
-      subtitleEn: "Featured Academic Challenge",
-      subtitleBn: "বিশেষ একাডেমিক চ্যালেঞ্জ",
+      subtitleEn: placement === "auth" ? "Welcome to Online Quiz" : "Featured Academic Challenge",
+      subtitleBn: placement === "auth" ? "অনলাইন কুইজে স্বাগতম" : "বিশেষ একাডেমিক চ্যালেঞ্জ",
       imageUrl: imageUrl.trim(),
       deepLink: deepLink.trim(),
+      placement,
       order: p.banners.length + 1,
       language: "all",
       active: true,
@@ -689,15 +691,19 @@ export function BannersSection({ p }: { p: AdminSharedProps }) {
     setImageUrl("");
     setStartAtInput("");
     setEndAtInput("");
-    p.notify("Banner published");
+    p.notify(`Banner published (${placement})`);
     await p.refreshData();
   }
 
   return (
     <div className="grid-2">
       <div className="card">
-        <h3>Add Home Slider Banner</h3>
+        <h3>Add Slider Banner (Home / Auth)</h3>
         <form onSubmit={addBanner} className="form-grid">
+          <select className="select" value={placement} onChange={(e) => setPlacement(e.target.value as "home" | "auth")}>
+            <option value="home">Home Screen Slider</option>
+            <option value="auth">Login & Register Slider (Max 3 slides shown)</option>
+          </select>
           <input className="input" placeholder="Title (EN)" value={titleEn} onChange={(e) => setTitleEn(e.target.value)} required />
           <input className="input" placeholder="Title (BN)" value={titleBn} onChange={(e) => setTitleBn(e.target.value)} />
           <input className="input" placeholder="Image URL (optional)" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} />
@@ -728,11 +734,12 @@ export function BannersSection({ p }: { p: AdminSharedProps }) {
       <div className="card">
         <h3>Active Banners ({p.banners.length})</h3>
         <table>
-          <thead><tr><th>Title</th><th>Active</th><th>Action</th></tr></thead>
+          <thead><tr><th>Title</th><th>Placement</th><th>Active</th><th>Action</th></tr></thead>
           <tbody>
             {p.banners.map((b) => (
               <tr key={b.id}>
                 <td>{b.titleEn}</td>
+                <td><span className="pill warn">{b.placement || "home"}</span></td>
                 <td>{String(b.active)}</td>
                 <td className="row-actions">
                   <button

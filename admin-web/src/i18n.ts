@@ -31,8 +31,9 @@ export const ADMIN_NAV_ITEMS: NavItemDef[] = [
   { id: "regrading", group: "ops", labelEn: "Answer Review & Regrading", labelBn: "উত্তর পর্যালোচনা ও রিগ্রেড" },
   { id: "leaderboard", group: "ops", labelEn: "Leaderboard Config", labelBn: "লিডারবোর্ড কনফিগ" },
   { id: "rewards", group: "ops", labelEn: "Learning Points & Packs", labelBn: "লার্নিং পয়েন্ট ও প্যাক" },
+  { id: "wallet_finance", group: "ops", labelEn: "Wallet & Finance (৳)", labelBn: "ওয়ালেট ও ফিন্যান্স (৳)" },
   { id: "coupons", group: "ops", labelEn: "Coupon Management", labelBn: "কুপন ব্যবস্থাপনা" },
-  { id: "banners", group: "ops", labelEn: "Home Slider / Banner", labelBn: "হোম স্লাইডার ও ব্যানার" },
+  { id: "banners", group: "ops", labelEn: "Sliders (Home & Auth)", labelBn: "স্লাইডার (হোম ও লগইন)" },
 
   // UI, Comms & System (21-34)
   { id: "home_layout", group: "system", labelEn: "Home Layout Builder", labelBn: "হোম লেআউট বিল্ডার" },

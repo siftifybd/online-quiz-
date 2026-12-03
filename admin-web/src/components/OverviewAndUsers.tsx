@@ -37,6 +37,11 @@ export interface AdminSharedProps {
   navConfigs: Record<string, any>[];
   themeConfigs: Record<string, any>[];
   publicConfig: Record<string, any>;
+  walletConfig: Record<string, any>;
+  depositRequests: Record<string, any>[];
+  withdrawalRequests: Record<string, any>[];
+  autoPaymentRecords: Record<string, any>[];
+  systemBackups: Record<string, any>[];
 }
 
 export function OverviewSection({ p }: { p: AdminSharedProps }) {
@@ -331,6 +336,8 @@ export function RolesSection({ p }: { p: AdminSharedProps }) {
   const [targetUid, setTargetUid] = useState("");
   const [targetEmail, setTargetEmail] = useState("");
   const [role, setRole] = useState("quiz_editor");
+  const [quickEmail, setQuickEmail] = useState("");
+  const [quickRole, setQuickRole] = useState("admin");
   const [busy, setBusy] = useState(false);
 
   async function assignRole(e: React.FormEvent) {
@@ -350,8 +357,47 @@ export function RolesSection({ p }: { p: AdminSharedProps }) {
     }
   }
 
+  async function grantByEmail(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const fn = httpsCallable(functions, "addAdminByEmail");
+      await fn({ email: quickEmail.trim(), role: quickRole, active: true });
+      p.notify(`Admin granted to ${quickEmail} (synced to RTDB /admins & Firestore)`);
+      setQuickEmail("");
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Failed to add admin by email");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div>
+      <div className="card">
+        <h3>Quick Add Admin by Email (Auto-Admin Portal & RTDB Sync)</h3>
+        <form onSubmit={grantByEmail} className="form-grid" style={{ marginBottom: 14 }}>
+          <div>
+            <label className="field-label">User Email</label>
+            <input className="input" type="email" value={quickEmail} onChange={(e) => setQuickEmail(e.target.value)} placeholder="user@example.com" required />
+          </div>
+          <div>
+            <label className="field-label">Role</label>
+            <select className="select" value={quickRole} onChange={(e) => setQuickRole(e.target.value)}>
+              <option value="admin">admin</option>
+              <option value="super_admin">super_admin</option>
+              <option value="quiz_editor">quiz_editor</option>
+            </select>
+          </div>
+          <div style={{ display: "flex", alignItems: "flex-end" }}>
+            <button className="btn btn-primary" disabled={busy || !quickEmail.includes("@")} type="submit">
+              {busy ? "Syncing..." : "Grant Admin"}
+            </button>
+          </div>
+        </form>
+      </div>
+
       <div className="card">
         <h3>Assign Staff / Admin Role (Super Admin Only)</h3>
         <p className="metric-label">

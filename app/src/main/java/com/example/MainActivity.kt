@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.common.ProvideSafeTextToolbar
 import com.example.core.localization.LocalAppLanguage
 import com.example.core.localization.LocalAppStrings
 import com.example.core.localization.stringsFor
@@ -56,12 +57,14 @@ class MainActivity : ComponentActivity() {
                 LocalAppStrings provides localizedStrings
             ) {
                 OnlineQuizTheme(appearance = settings.appearance) {
-                    OnlineQuizRoot(
-                        settings = settings,
-                        preferencesRepository = prefsRepo,
-                        authRepository = authRepo,
-                        initialDeepLinkSheetCode = initialSheetCode
-                    )
+                    ProvideSafeTextToolbar {
+                        OnlineQuizRoot(
+                            settings = settings,
+                            preferencesRepository = prefsRepo,
+                            authRepository = authRepo,
+                            initialDeepLinkSheetCode = initialSheetCode
+                        )
+                    }
                 }
             }
         }

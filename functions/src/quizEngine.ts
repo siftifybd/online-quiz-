@@ -4,6 +4,22 @@ export const FIRESTORE_DATABASE_ID =
   "ai-studio-android-onlinequ-eef2f770-c77b-4b4f-a3ca-2813879b3374";
 
 export const BOOTSTRAP_SUPER_ADMIN_EMAIL = "mdaponww2025@gmail.com";
+export const BOOTSTRAP_SUPER_ADMIN_UID = "LLRnT87ftxSbKIFCp5iVUuFCwSr1";
+
+export function resolveAdminRoleFromRtdbValue(val: unknown): string | null {
+  if (val === true) return "super_admin";
+  if (val && typeof val === "object") {
+    const rec = val as Record<string, unknown>;
+    if (rec.active === true) {
+      const role = String(rec.role ?? "admin").trim();
+      if (["admin", "super_admin", "quiz_editor", "moderator", "support_agent", "finance_viewer"].includes(role)) {
+        return role;
+      }
+      return "admin";
+    }
+  }
+  return null;
+}
 
 export type OptionLetter = "A" | "B" | "C" | "D";
 export type DifficultyLevel = "easy" | "medium" | "hard";

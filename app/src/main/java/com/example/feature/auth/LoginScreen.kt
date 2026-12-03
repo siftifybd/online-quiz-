@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.common.dismissFocusAndTextToolbar
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.LocalAppLanguage
 import com.example.core.localization.strings
@@ -76,6 +78,7 @@ fun LoginScreen(
     val s = strings()
     val currentLang = LocalAppLanguage.current
     val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
     val scrollState = rememberScrollState()
 
     Box(
@@ -169,7 +172,10 @@ fun LoginScreen(
                             text = s.continueWithGoogle,
                             isLoading = uiState.activeProvider == ActiveAuthProvider.GOOGLE,
                             enabled = !uiState.isSubmitting,
-                            onClick = onGoogleClick,
+                            onClick = {
+                                dismissFocusAndTextToolbar(focusManager, textToolbar)
+                                onGoogleClick()
+                            },
                             modifier = Modifier.testTag("login_google_button")
                         )
 
@@ -177,7 +183,10 @@ fun LoginScreen(
                             text = s.continueWithFacebook,
                             isLoading = uiState.activeProvider == ActiveAuthProvider.FACEBOOK,
                             enabled = !uiState.isSubmitting,
-                            onClick = onFacebookClick,
+                            onClick = {
+                                dismissFocusAndTextToolbar(focusManager, textToolbar)
+                                onFacebookClick()
+                            },
                             modifier = Modifier.testTag("login_facebook_button")
                         )
 
@@ -185,7 +194,10 @@ fun LoginScreen(
                             text = s.continueWithGithub,
                             isLoading = uiState.activeProvider == ActiveAuthProvider.GITHUB,
                             enabled = !uiState.isSubmitting,
-                            onClick = onGithubClick,
+                            onClick = {
+                                dismissFocusAndTextToolbar(focusManager, textToolbar)
+                                onGithubClick()
+                            },
                             modifier = Modifier.testTag("login_github_button")
                         )
 
@@ -222,7 +234,7 @@ fun LoginScreen(
                             ),
                             keyboardActions = KeyboardActions(
                                 onDone = {
-                                    focusManager.clearFocus()
+                                    dismissFocusAndTextToolbar(focusManager, textToolbar)
                                     onLoginClick()
                                 }
                             ),
@@ -271,7 +283,10 @@ fun LoginScreen(
                                     .clickable(
                                         enabled = !uiState.isSubmitting,
                                         role = Role.Button,
-                                        onClick = onForgotPasswordClick
+                                        onClick = {
+                                            dismissFocusAndTextToolbar(focusManager, textToolbar)
+                                            onForgotPasswordClick()
+                                        }
                                     )
                                     .padding(horizontal = 6.dp, vertical = 6.dp)
                                     .testTag("login_forgot_password_link"),
@@ -291,7 +306,7 @@ fun LoginScreen(
                             isLoading = uiState.activeProvider == ActiveAuthProvider.EMAIL_LOGIN,
                             enabled = !uiState.isSubmitting,
                             onClick = {
-                                focusManager.clearFocus()
+                                dismissFocusAndTextToolbar(focusManager, textToolbar)
                                 onLoginClick()
                             },
                             modifier = Modifier.testTag("login_submit_button")
@@ -321,7 +336,10 @@ fun LoginScreen(
                                     .clickable(
                                         enabled = !uiState.isSubmitting,
                                         role = Role.Button,
-                                        onClick = onNavigateToRegister
+                                        onClick = {
+                                            dismissFocusAndTextToolbar(focusManager, textToolbar)
+                                            onNavigateToRegister()
+                                        }
                                     )
                                     .padding(horizontal = 4.dp, vertical = 6.dp)
                                     .testTag("login_register_link")

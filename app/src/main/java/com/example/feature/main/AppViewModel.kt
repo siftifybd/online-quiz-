@@ -8,7 +8,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.common.UiState
 import com.example.core.common.asUiState
 import com.example.data.model.ActivityItem
+import com.example.data.model.AdminGeneratedQuizResult
+import com.example.data.model.AdminManagedUser
+import com.example.data.model.AdminSolvedSingleQuestion
 import com.example.data.model.AppPublicConfig
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.tasks.await
 import com.example.data.model.AutoPaymentRecord
 import com.example.data.model.BannerItem
 import com.example.data.model.CategoryItem
@@ -58,15 +63,11 @@ class AppViewModel(
     private val repository: QuizRepository,
     private val functionsRepository: FunctionsRepository,
     private val currentUserId: String,
-    initialLanguageCode: String
+    initialLanguageCode: String,
+    private val isStudentPreviewMode: Boolean = false
 ) : ViewModel() {
 
-    init {
-        viewModelScope.launch {
-            repository.ensureUserProfile(initialLanguageCode)
-            functionsRepository.getWalletDashboard()
-        }
-    }
+    private val _claimsIsAdmin = MutableStateFlow(false)
 
     val userProfile: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
         .asUiState(TAG, "Failed to load user profile")
@@ -76,12 +77,21 @@ class AppViewModel(
         RealtimeDatabaseManager.observeIsAdmin(currentUserId)
     }.getOrElse { flowOf(false) }
 
-    val isAdmin: StateFlow<Boolean> = combine(rtdbAdminFlow, userProfile) { rtdbFlag, profileState ->
-        val profile = (profileState as? UiState.Success)?.data
-        val roleIsStaff = profile?.role in setOf("admin", "super_admin", "quiz_editor")
-        val isBootstrap = profile?.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true)
-        rtdbFlag || roleIsStaff || isBootstrap
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+    val isAdmin: StateFlow<Boolean> = if (isStudentPreviewMode) {
+        MutableStateFlow(false).asStateFlow()
+    } else {
+        combine(rtdbAdminFlow, userProfile, _claimsIsAdmin) { rtdbFlag, profileState, claimsFlag ->
+            val profile = (profileState as? UiState.Success)?.data
+            val roleIsStaff = profile?.role in setOf("admin", "super_admin", "quiz_editor")
+            val isBootstrapEmail = profile?.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true)
+            val isBootstrapUid = currentUserId == BOOTSTRAP_ADMIN_UID
+            rtdbFlag || roleIsStaff || isBootstrapEmail || isBootstrapUid || claimsFlag
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            currentUserId == BOOTSTRAP_ADMIN_UID
+        )
+    }
 
     val publicConfig: StateFlow<AppPublicConfig?> = repository.observePublicConfig()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
@@ -190,6 +200,24 @@ class AppViewModel(
         .flatMapLatest { if (it) repository.observeIntegrationStatusesAdmin() else flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    val allSubjectsAdmin: StateFlow<List<SubjectItem>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllSubjectsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val allQuizSheetsAdmin: StateFlow<List<QuizSheet>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllQuizSheetsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val allSupportTicketsAdmin: StateFlow<List<SupportTicket>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllSupportTicketsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _adminUsers = MutableStateFlow<List<AdminManagedUser>>(emptyList())
+    val adminUsers: StateFlow<List<AdminManagedUser>> = _adminUsers.asStateFlow()
+
+    private val _exportedDataSummary = MutableStateFlow<String?>(null)
+    val exportedDataSummary: StateFlow<String?> = _exportedDataSummary.asStateFlow()
+
     private val _leaderboardState = MutableStateFlow<UiState<List<LeaderboardEntry>>>(UiState.Loading)
     val leaderboardState: StateFlow<UiState<List<LeaderboardEntry>>> = _leaderboardState.asStateFlow()
 
@@ -202,8 +230,96 @@ class AppViewModel(
     private val _uploadProgress = MutableStateFlow<Float?>(null)
     val uploadProgress: StateFlow<Float?> = _uploadProgress.asStateFlow()
 
+    private val _adminGeneratedQuizResult = MutableStateFlow<AdminGeneratedQuizResult?>(null)
+    val adminGeneratedQuizResult: StateFlow<AdminGeneratedQuizResult?> = _adminGeneratedQuizResult.asStateFlow()
+
+    private val _adminSolvedQuestion = MutableStateFlow<AdminSolvedSingleQuestion?>(null)
+    val adminSolvedQuestion: StateFlow<AdminSolvedSingleQuestion?> = _adminSolvedQuestion.asStateFlow()
+
+    private val _impersonatedStudentUser = MutableStateFlow<AdminManagedUser?>(null)
+    val impersonatedStudentUser: StateFlow<AdminManagedUser?> = _impersonatedStudentUser.asStateFlow()
+
+    init {
+        if (!isStudentPreviewMode) {
+            viewModelScope.launch {
+                repository.ensureUserProfile(initialLanguageCode)
+                functionsRepository.getWalletDashboard()
+                syncAdminClaimsFromServer()
+            }
+            viewModelScope.launch {
+                rtdbAdminFlow.collect { rtdbFlag ->
+                    if (rtdbFlag && !_claimsIsAdmin.value) {
+                        syncAdminClaimsFromServer()
+                    }
+                }
+            }
+            viewModelScope.launch {
+                isAdmin
+                    .flatMapLatest { adminActive ->
+                        if (adminActive) repository.observeAllUsersAdmin() else flowOf(emptyList())
+                    }
+                    .collect { liveUsers ->
+                        if (liveUsers.isNotEmpty() || _adminUsers.value.isNotEmpty()) {
+                            _adminUsers.value = liveUsers
+                        }
+                    }
+            }
+            viewModelScope.launch {
+                isAdmin.collect { adminActive ->
+                    if (adminActive && _adminUsers.value.isEmpty()) {
+                        refreshAdminUsersInternal()
+                    }
+                }
+            }
+        }
+    }
+
+    fun loginAsStudentUser(user: AdminManagedUser) {
+        val isStaff = user.role in setOf("admin", "super_admin", "quiz_editor") ||
+            RealtimeDatabaseManager.isBootstrapAdminUid(user.uid) ||
+            user.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true)
+        if (isStaff) {
+            _actionMessage.value = "Admin account cannot switch into User role."
+            return
+        }
+        if (user.disabled || user.status == "suspended") {
+            _actionMessage.value = "Suspended user cannot be opened in Student Session."
+            return
+        }
+        _impersonatedStudentUser.value = user
+    }
+
+    fun exitStudentUserPreview() {
+        _impersonatedStudentUser.value = null
+    }
+
+    private suspend fun syncAdminClaimsFromServer() {
+        val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
+        if (currentUser != null) {
+            val tokenRes = runCatching { currentUser.getIdToken(false).await() }.getOrNull()
+            val claims = tokenRes?.claims
+            val hasClaim = claims?.get("admin") == true ||
+                (claims?.get("role") as? String) in setOf("admin", "super_admin", "quiz_editor")
+            if (hasClaim) {
+                _claimsIsAdmin.value = true
+            }
+        }
+        val syncRes = functionsRepository.syncMyAdminClaims()
+        syncRes.onSuccess { serverIsAdmin ->
+            if (serverIsAdmin) {
+                _claimsIsAdmin.value = true
+                runCatching { FirebaseAuth.getInstance().currentUser?.getIdToken(true)?.await() }
+            }
+        }
+    }
+
     fun clearActionMessage() {
         _actionMessage.value = null
+    }
+
+    fun clearAdminAiResults() {
+        _adminGeneratedQuizResult.value = null
+        _adminSolvedQuestion.value = null
     }
 
     fun observeReviews(resultId: String) =
@@ -226,37 +342,75 @@ class AppViewModel(
             _isBusy.value = false
             res.onSuccess(onStarted)
                 .onFailure { err ->
-                    _actionMessage.value = err.localizedMessage
-                        ?: "Could not start quiz session. Ensure Cloud Functions are deployed."
+                    val raw = err.localizedMessage
+                    _actionMessage.value = if (raw.isNullOrBlank() || raw.equals("NOT_FOUND", ignoreCase = true)) {
+                        "Could not start quiz session."
+                    } else {
+                        raw
+                    }
                 }
         }
     }
 
-    fun startPersonalizedAiQuiz(
+    fun generateAndSolveQuizAdmin(
         topic: String,
-        sheetId: String? = null,
-        subjectId: String? = null,
-        difficulty: String = "medium",
-        language: String = "bilingual",
-        questionCount: Int = 5,
-        onStarted: (CreatedSessionResult) -> Unit
+        subjectTitle: String,
+        difficulty: String,
+        language: String,
+        questionCount: Int,
+        accessType: String,
+        priceBdt: Double,
+        rewardBdt: Double,
+        publishNow: Boolean
     ) {
         if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = functionsRepository.generatePersonalizedQuizSession(
+            val res = functionsRepository.adminGenerateAndSolveQuiz(
                 topic = topic,
-                sheetId = sheetId,
-                subjectId = subjectId,
+                subjectTitle = subjectTitle,
                 difficulty = difficulty,
                 language = language,
-                questionCount = questionCount
+                questionCount = questionCount,
+                accessType = accessType,
+                priceBdt = priceBdt,
+                rewardBdt = rewardBdt,
+                publishNow = publishNow
             )
             _isBusy.value = false
-            res.onSuccess(onStarted)
-                .onFailure { err ->
-                    _actionMessage.value = err.localizedMessage ?: "Failed to generate personalized AI quiz"
-                }
+            res.onSuccess { generated ->
+                _adminGeneratedQuizResult.value = generated
+                _actionMessage.value = "Generated & auto-solved ${generated.questionCount} questions (${generated.sheetCode})"
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to generate & solve quiz with Gemini"
+            }
+        }
+    }
+
+    fun solveCustomQuestionAdmin(
+        questionText: String,
+        optionA: String = "",
+        optionB: String = "",
+        optionC: String = "",
+        optionD: String = ""
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.adminSolveQuestionWithGemini(
+                questionText = questionText,
+                optionA = optionA,
+                optionB = optionB,
+                optionC = optionC,
+                optionD = optionD
+            )
+            _isBusy.value = false
+            res.onSuccess { solved ->
+                _adminSolvedQuestion.value = solved
+                _actionMessage.value = "Gemini solved question (${solved.correctOption})"
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to solve question with Gemini"
+            }
         }
     }
 
@@ -409,13 +563,200 @@ class AppViewModel(
     }
 
     fun grantAdminByEmail(email: String, role: String = "admin") {
+        grantAdminByEmailOrUid(email, role, active = true)
+    }
+
+    fun grantAdminByEmailOrUid(emailOrUid: String, role: String = "admin", active: Boolean = true) {
+        val clean = emailOrUid.trim()
+        if (clean.isBlank()) return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = functionsRepository.addAdminByEmail(email, role, true)
+            val res = if (clean.contains("@")) {
+                functionsRepository.addAdminByEmail(clean, role, active)
+            } else {
+                functionsRepository.addAdminByUid(clean, role, active)
+            }
             _isBusy.value = false
             _actionMessage.value = res.fold(
-                onSuccess = { "Admin granted to $it (synced to RTDB & Firestore)" },
-                onFailure = { it.localizedMessage ?: "Failed to grant admin role" }
+                onSuccess = {
+                    refreshAdminUsersInternal()
+                    if (active) "Admin role granted to $it" else "Admin role revoked for $it"
+                },
+                onFailure = { it.localizedMessage ?: "Failed to update admin role" }
+            )
+        }
+    }
+
+    private suspend fun refreshAdminUsersInternal() {
+        functionsRepository.adminListUsers().onSuccess { users ->
+            _adminUsers.value = users
+        }
+    }
+
+    fun loadAdminUsersAdmin() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.adminListUsers()
+            _isBusy.value = false
+            res.onSuccess { users ->
+                _adminUsers.value = users
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Could not load user directory"
+            }
+        }
+    }
+
+    fun setUserBannedAdmin(targetUid: String, banned: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.adminSetUserStatus(targetUid, banned)
+            _isBusy.value = false
+            res.onSuccess { status ->
+                _actionMessage.value = if (banned) "User suspended ($status)" else "User restored ($status)"
+                refreshAdminUsersInternal()
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to update user status"
+            }
+        }
+    }
+
+    fun deleteUserAdmin(targetUid: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.adminDeleteUser(targetUid)
+            _isBusy.value = false
+            res.onSuccess {
+                _adminUsers.value = _adminUsers.value.filterNot { it.uid == targetUid }
+                _actionMessage.value = "User account deleted"
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to delete user"
+            }
+        }
+    }
+
+    fun createSubjectAdmin(nameEn: String, nameBn: String, descriptionEn: String, order: Long = 1L) {
+        if (nameEn.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createSubjectAdmin(nameEn, nameBn, descriptionEn, order)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Subject created" },
+                onFailure = { it.localizedMessage ?: "Failed to create subject" }
+            )
+        }
+    }
+
+    fun toggleSubjectArchivedAdmin(subjectId: String, archived: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.toggleSubjectArchivedAdmin(subjectId, archived)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { if (archived) "Subject archived" else "Subject restored" },
+                onFailure = { it.localizedMessage ?: "Failed to update subject" }
+            )
+        }
+    }
+
+    fun createManualQuizAdmin(
+        subjectId: String,
+        titleEn: String,
+        titleBn: String,
+        difficulty: String,
+        accessType: String,
+        priceBdt: Double,
+        rewardBdt: Double,
+        questionText: String,
+        optionA: String,
+        optionB: String,
+        optionC: String,
+        optionD: String,
+        correctOption: String
+    ) {
+        if (subjectId.isBlank() || titleEn.isBlank() || questionText.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createQuizSheetWithSampleQuestionAdmin(
+                subjectId = subjectId,
+                titleEn = titleEn,
+                titleBn = titleBn,
+                difficulty = difficulty,
+                accessType = accessType,
+                priceBdt = priceBdt,
+                rewardBdt = rewardBdt,
+                questionText = questionText,
+                optionA = optionA,
+                optionB = optionB,
+                optionC = optionC,
+                optionD = optionD,
+                correctOption = correctOption
+            )
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { code -> "Quiz sheet published (#$code)" },
+                onFailure = { it.localizedMessage ?: "Failed to create quiz sheet" }
+            )
+        }
+    }
+
+    fun toggleQuizSheetStatusAdmin(sheetId: String, nextStatus: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.toggleQuizSheetStatusAdmin(sheetId, nextStatus)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Quiz sheet status: $nextStatus" },
+                onFailure = { it.localizedMessage ?: "Failed to update quiz sheet" }
+            )
+        }
+    }
+
+    fun replySupportTicketAdmin(ticket: SupportTicket, replyText: String, nextStatus: String = "in_progress") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.sendAdminSupportReply(ticket, replyText, nextStatus)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Support reply sent" },
+                onFailure = { it.localizedMessage ?: "Failed to send support reply" }
+            )
+        }
+    }
+
+    fun publishAnnouncementAdmin(titleEn: String, titleBn: String, bodyEn: String, bodyBn: String) {
+        if (titleEn.isBlank() || bodyEn.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.publishInAppNotice(titleEn, titleBn, bodyEn, bodyBn)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { count -> "Notice published to $count active users" },
+                onFailure = { it.localizedMessage ?: "Failed to publish announcement" }
+            )
+        }
+    }
+
+    fun updateAppPublicConfigAdmin(
+        walletEnabled: Boolean,
+        sliderEnabled: Boolean,
+        leaderboardEnabled: Boolean,
+        maintenanceMode: Boolean,
+        showWalletShortcut: Boolean
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.adminUpdatePublicSettings(
+                walletEnabled = walletEnabled,
+                sliderEnabled = sliderEnabled,
+                leaderboardEnabled = leaderboardEnabled,
+                maintenanceMode = maintenanceMode,
+                showWalletShortcut = showWalletShortcut
+            )
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "App settings saved" },
+                onFailure = { it.localizedMessage ?: "Failed to update app settings" }
             )
         }
     }
@@ -672,12 +1013,21 @@ class AppViewModel(
         }
     }
 
+    fun clearExportedDataSummary() {
+        _exportedDataSummary.value = null
+    }
+
     fun requestDataExport() {
         viewModelScope.launch {
             _isBusy.value = true
             val res = functionsRepository.exportUserData()
             _isBusy.value = false
-            _actionMessage.value = res.getOrElse { it.localizedMessage ?: "Export unavailable" }
+            res.onSuccess { summary ->
+                _exportedDataSummary.value = summary
+                _actionMessage.value = summary
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Export unavailable"
+            }
         }
     }
 
@@ -717,5 +1067,6 @@ class AppViewModel(
         const val TAG = "AppViewModel"
         const val STOP_TIMEOUT_MS = 5000L
         const val BOOTSTRAP_ADMIN_EMAIL = "mdaponww2025@gmail.com"
+        const val BOOTSTRAP_ADMIN_UID = "LLRnT87ftxSbKIFCp5iVUuFCwSr1"
     }
 }

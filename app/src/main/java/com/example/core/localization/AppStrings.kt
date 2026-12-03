@@ -406,6 +406,53 @@ interface AppStrings {
     val approveBtn: String
     val rejectBtn: String
     val addAutoPayBtn: String
+    val userPortalLabel: String
+    val adminPortalLabel: String
+    val switchToUserPortalBtn: String
+    val switchToAdminPortalBtn: String
+    val adminRoleChip: String
+    val adminOverviewTab: String
+    val pendingCountLabel: String
+    val quickManageTitle: String
+    val geminiAiStudioTab: String
+    val adminAiStudioSubtitle: String
+    val generateAndSolveBtn: String
+    val solveCustomQuestionBtn: String
+    val solvedResultTitle: String
+    val correctAnswerLabel: String
+    val explanationLabel: String
+    val publishQuizNowLabel: String
+    val questionInputHint: String
+    val solvedQuestionsReadyLabel: String
+    val playQuizLabel: String
+    val slidersTabLabel: String
+    val adminsTabLabel: String
+    val adminDrawerMenuDesc: String
+    val adminUsersTab: String
+    val adminSubjectsQuizzesTab: String
+    val adminSupportNoticesTab: String
+    val adminAppSettingsTab: String
+    val banUserBtn: String
+    val unbanUserBtn: String
+    val deleteUserBtn: String
+    val grantAdminByUidLabel: String
+    val grantAdminEmailOrUidHint: String
+    val searchUsersHint: String
+    val createSubjectTitle: String
+    val createQuizTitle: String
+    val sendAdminReplyBtn: String
+    val publishNoticeBtn: String
+    val maintenanceModeLabel: String
+    val sliderEnabledLabel: String
+    val leaderboardEnabledLabel: String
+    val v2BadgeLabel: String
+    val shareExportBtn: String
+    val userBannedBadge: String
+    val userActiveBadge: String
+    val studentLoginBtn: String
+    val studentPortalSessionBanner: String
+    val backToAdminPortalBtn: String
+    val adminCannotEnterUserRoleMsg: String
 }
 
 object EnglishStrings : AppStrings {
@@ -756,6 +803,53 @@ object EnglishStrings : AppStrings {
     override val approveBtn = "Approve"
     override val rejectBtn = "Reject"
     override val addAutoPayBtn = "Add Auto-Pay TrxID"
+    override val userPortalLabel = "User Portal"
+    override val adminPortalLabel = "Admin Portal"
+    override val switchToUserPortalBtn = "User Mode"
+    override val switchToAdminPortalBtn = "Switch to Admin Portal"
+    override val adminRoleChip = "Admin"
+    override val adminOverviewTab = "Overview"
+    override val pendingCountLabel = "Pending Review"
+    override val quickManageTitle = "Quick Management"
+    override val geminiAiStudioTab = "Gemini AI"
+    override val adminAiStudioSubtitle = "Generate quizzes, auto-solve answers & publish directly to Firebase"
+    override val generateAndSolveBtn = "Generate & Auto-Solve"
+    override val solveCustomQuestionBtn = "Solve with Gemini"
+    override val solvedResultTitle = "Auto-Solved Answer Key"
+    override val correctAnswerLabel = "Correct Answer"
+    override val explanationLabel = "Solution & Explanation"
+    override val publishQuizNowLabel = "Publish immediately to User Portal"
+    override val questionInputHint = "Paste or type any question to solve..."
+    override val solvedQuestionsReadyLabel = "Questions generated & auto-solved"
+    override val playQuizLabel = "Play Quiz"
+    override val slidersTabLabel = "Sliders"
+    override val adminsTabLabel = "Admins"
+    override val adminDrawerMenuDesc = "Open Admin Navigation"
+    override val adminUsersTab = "Users & Roles"
+    override val adminSubjectsQuizzesTab = "Subjects & Quizzes"
+    override val adminSupportNoticesTab = "Support & Notices"
+    override val adminAppSettingsTab = "App Settings"
+    override val banUserBtn = "Ban"
+    override val unbanUserBtn = "Unban"
+    override val deleteUserBtn = "Delete"
+    override val grantAdminByUidLabel = "Grant or Revoke Admin (Email or UID)"
+    override val grantAdminEmailOrUidHint = "Admin Email or Firebase UID"
+    override val searchUsersHint = "Search users by name, email or UID..."
+    override val createSubjectTitle = "Create New Subject"
+    override val createQuizTitle = "Create Quiz Sheet"
+    override val sendAdminReplyBtn = "Send Reply"
+    override val publishNoticeBtn = "Publish Announcement & Alert"
+    override val maintenanceModeLabel = "Maintenance Mode"
+    override val sliderEnabledLabel = "Enable Image Sliders"
+    override val leaderboardEnabledLabel = "Enable Leaderboard"
+    override val v2BadgeLabel = "v2.0"
+    override val shareExportBtn = "Share Summary"
+    override val userBannedBadge = "BANNED"
+    override val userActiveBadge = "ACTIVE"
+    override val studentLoginBtn = "Login"
+    override val studentPortalSessionBanner = "Student Session"
+    override val backToAdminPortalBtn = "Back to Admin"
+    override val adminCannotEnterUserRoleMsg = "Admin account cannot switch into User role."
 }
 
 object BanglaStrings : AppStrings {
@@ -1106,4 +1200,51 @@ object BanglaStrings : AppStrings {
     override val approveBtn = "অনুমোদন"
     override val rejectBtn = "বাতিল"
     override val addAutoPayBtn = "অটো-পে TrxID যোগ"
+    override val userPortalLabel = "ইউজার পোর্টাল"
+    override val adminPortalLabel = "অ্যাডমিন পোর্টাল"
+    override val switchToUserPortalBtn = "ইউজার মোড"
+    override val switchToAdminPortalBtn = "অ্যাডমিন পোর্টালে যান"
+    override val adminRoleChip = "অ্যাডমিন"
+    override val adminOverviewTab = "ওভারভিউ"
+    override val pendingCountLabel = "অপেক্ষমান যাচাই"
+    override val quickManageTitle = "দ্রুত পরিচালনা"
+    override val geminiAiStudioTab = "জেমিনি এআই"
+    override val adminAiStudioSubtitle = "কুইজ তৈরি, অটো-সমাধান ও সরাসরি Firebase-এ প্রকাশ করুন"
+    override val generateAndSolveBtn = "তৈরি ও অটো-সমাধান করুন"
+    override val solveCustomQuestionBtn = "Gemini দিয়ে সমাধান করুন"
+    override val solvedResultTitle = "স্বয়ংক্রিয় সমাধানকৃত উত্তরপত্র"
+    override val correctAnswerLabel = "সঠিক উত্তর"
+    override val explanationLabel = "সমাধান ও ব্যাখ্যা"
+    override val publishQuizNowLabel = "সাথে সাথে ইউজার পোর্টালে প্রকাশ করুন"
+    override val questionInputHint = "সমাধানের জন্য যেকোনো প্রশ্ন লিখুন বা পেস্ট করুন..."
+    override val solvedQuestionsReadyLabel = "প্রশ্ন তৈরি ও অটো-সমাধান সম্পন্ন"
+    override val playQuizLabel = "কুইজ খেলুন"
+    override val slidersTabLabel = "স্লাইডার"
+    override val adminsTabLabel = "অ্যাডমিন"
+    override val adminDrawerMenuDesc = "অ্যাডমিন মেনু খুলুন"
+    override val adminUsersTab = "ইউজার ও রোল"
+    override val adminSubjectsQuizzesTab = "বিষয় ও কুইজ"
+    override val adminSupportNoticesTab = "সাপোর্ট ও নোটিশ"
+    override val adminAppSettingsTab = "অ্যাপ সেটিংস"
+    override val banUserBtn = "ব্যান"
+    override val unbanUserBtn = "আনব্যান"
+    override val deleteUserBtn = "মুছুন"
+    override val grantAdminByUidLabel = "ইমেইল বা UID দিয়ে অ্যাডমিন দিন / সরান"
+    override val grantAdminEmailOrUidHint = "অ্যাডমিন ইমেইল অথবা Firebase UID"
+    override val searchUsersHint = "নাম, ইমেইল বা UID দিয়ে খুঁজুন..."
+    override val createSubjectTitle = "নতুন বিষয় তৈরি করুন"
+    override val createQuizTitle = "নতুন কুইজ শিট তৈরি করুন"
+    override val sendAdminReplyBtn = "উত্তর পাঠান"
+    override val publishNoticeBtn = "ঘোষণা ও নোটিশ প্রকাশ করুন"
+    override val maintenanceModeLabel = "মেইনটেন্যান্স মোড"
+    override val sliderEnabledLabel = "ইমেজ স্লাইডার চালু"
+    override val leaderboardEnabledLabel = "লিডারবোর্ড চালু"
+    override val v2BadgeLabel = "v2.0"
+    override val shareExportBtn = "সারসংক্ষেপ শেয়ার"
+    override val userBannedBadge = "নিষিদ্ধ"
+    override val userActiveBadge = "সক্রিয়"
+    override val studentLoginBtn = "লগইন"
+    override val studentPortalSessionBanner = "স্টুডেন্ট সেশন"
+    override val backToAdminPortalBtn = "অ্যাডমিনে ফিরুন"
+    override val adminCannotEnterUserRoleMsg = "অ্যাডমিন অ্যাকাউন্ট ইউজার রোলে যেতে পারবে না।"
 }

@@ -7,6 +7,7 @@ import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { GoogleGenAI } from "@google/genai";
 import {
   BOOTSTRAP_SUPER_ADMIN_EMAIL,
+  BOOTSTRAP_SUPER_ADMIN_UID,
   buildLeaderboardRankings,
   checkPaidPackAccess,
   ClientSessionQuestion,
@@ -27,6 +28,7 @@ import {
   parseAndValidateImportPayload,
   PrivateSessionKeyEntry,
   QuestionBankItem,
+  resolveAdminRoleFromRtdbValue,
   round2,
   sanitizeHomeSectionOrder,
   selectQuestionsForSession,
@@ -155,7 +157,7 @@ function requireAuth(request: { auth?: { uid: string; token?: Record<string, unk
 }
 
 async function getCallerRole(uid: string, email: string, emailVerified: boolean): Promise<string> {
-  if (email === BOOTSTRAP_SUPER_ADMIN_EMAIL && emailVerified) {
+  if (uid === BOOTSTRAP_SUPER_ADMIN_UID || (email === BOOTSTRAP_SUPER_ADMIN_EMAIL && emailVerified)) {
     return "super_admin";
   }
   const roleSnap = await db.collection("roles").doc(uid).get();
@@ -168,8 +170,9 @@ async function getCallerRole(uid: string, email: string, emailVerified: boolean)
   }
   try {
     const rtdbSnap = await rtdb.ref(`admins/${uid}`).once("value");
-    if (rtdbSnap.exists() && rtdbSnap.val()?.active === true) {
-      return String(rtdbSnap.val()?.role ?? "admin");
+    if (rtdbSnap.exists()) {
+      const rtdbRole = resolveAdminRoleFromRtdbValue(rtdbSnap.val());
+      if (rtdbRole) return rtdbRole;
     }
   } catch {
     // Ignore RTDB fallback errors
@@ -289,7 +292,13 @@ export const setAdminRole = onCall({ region: REGION }, async (request) => {
     await rtdb.ref(`admins/${targetUid}`).remove().catch(() => undefined);
   }
 
-  await auth.setCustomUserClaims(targetUid, { role: active ? role : "user" });
+  const effectiveRole = active ? role : "user";
+  const isStaff = active && ["admin", "super_admin", "quiz_editor"].includes(role);
+  await auth.setCustomUserClaims(targetUid, { role: effectiveRole, admin: isStaff });
+  await db.collection("users").doc(targetUid).set(
+    { role: effectiveRole, updatedAt: FieldValue.serverTimestamp() },
+    { merge: true }
+  ).catch(() => undefined);
   await writeAuditLog({
     actorUid: caller.uid,
     actorEmail: caller.email,
@@ -359,7 +368,13 @@ export const addAdminByEmail = onCall({ region: REGION }, async (request) => {
     await rtdb.ref(`admins/${targetUid}`).remove().catch(() => undefined);
   }
 
-  await auth.setCustomUserClaims(targetUid, { role: active ? role : "user" });
+  const effectiveRole = active ? role : "user";
+  const isStaff = active && ["admin", "super_admin", "quiz_editor"].includes(role);
+  await auth.setCustomUserClaims(targetUid, { role: effectiveRole, admin: isStaff });
+  await db.collection("users").doc(targetUid).set(
+    { role: effectiveRole, updatedAt: FieldValue.serverTimestamp() },
+    { merge: true }
+  ).catch(() => undefined);
   await writeAuditLog({
     actorUid: caller.uid,
     actorEmail: caller.email,
@@ -2731,16 +2746,22 @@ export const addAutoPaymentRecord = onCall({ region: REGION }, async (request) =
     createdAt: FieldValue.serverTimestamp(),
   });
 
-  await rtdb
-    .ref(`auto_payments/${recordId}`)
-    .set({
+  await Promise.all([
+    rtdb.ref(`auto_payments/${recordId}`).set({
       provider,
       trxId,
       amount,
       status: "unused",
       createdAt: Date.now(),
-    })
-    .catch(() => undefined);
+    }),
+    rtdb.ref(`auto_payments/${provider}/${trxId}`).set({
+      provider,
+      trxId,
+      amount,
+      status: "unused",
+      createdAt: Date.now(),
+    }),
+  ]).catch(() => undefined);
 
   await writeAuditLog({
     actorUid: caller.uid,
@@ -2800,16 +2821,30 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
   const walletRef = db.collection("wallet_accounts").doc(caller.uid);
   const reqRef = db.collection("deposit_requests").doc();
 
-  // Check RTDB fallback auto-payment record too (if admin pushed directly to RTDB /auto_payments)
-  let rtdbMatch: { amount?: number; status?: string } | null = null;
+  // Check RTDB fallback auto-payment record too (supports /auto_payments/{provider}_{trxId}, /{provider}/{trxId}, or /{trxId})
+  let rtdbMatch: { amount?: number; status?: string; provider?: string } | null = null;
+  let matchedRtdbPath = `auto_payments/${recordId}`;
   if (cfg.autoVerifyEnabled) {
-    try {
-      const rSnap = await rtdb.ref(`auto_payments/${recordId}`).once("value");
-      if (rSnap.exists()) {
-        rtdbMatch = rSnap.val() as { amount?: number; status?: string };
+    const candidatePaths = [
+      `auto_payments/${recordId}`,
+      `auto_payments/${provider}/${trxId}`,
+      `auto_payments/${trxId}`,
+    ];
+    for (const path of candidatePaths) {
+      try {
+        const rSnap = await rtdb.ref(path).once("value");
+        if (rSnap.exists()) {
+          const val = rSnap.val() as { amount?: number; status?: string; provider?: string };
+          const rProv = String(val?.provider ?? provider).trim().toLowerCase();
+          if (val?.status === "unused" && (!val?.provider || rProv === provider)) {
+            rtdbMatch = val;
+            matchedRtdbPath = path;
+            break;
+          }
+        }
+      } catch {
+        // Check next candidate path
       }
-    } catch {
-      rtdbMatch = null;
     }
   }
 
@@ -2937,10 +2972,10 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
   });
 
   if (result.autoVerified) {
-    await rtdb
-      .ref(`auto_payments/${recordId}`)
-      .update({ status: "claimed", claimedBy: caller.uid, claimedAt: Date.now() })
-      .catch(() => undefined);
+    await Promise.all([
+      rtdb.ref(`auto_payments/${recordId}`).update({ status: "claimed", claimedBy: caller.uid, claimedAt: Date.now() }),
+      rtdb.ref(matchedRtdbPath).update({ status: "claimed", claimedBy: caller.uid, claimedAt: Date.now() }),
+    ]).catch(() => undefined);
     const wSnap = await walletRef.get();
     if (wSnap.exists) await syncWalletMirrorRtdb(caller.uid, wSnap.data()!);
     await sendSystemUserNotification({
@@ -3564,20 +3599,21 @@ export const runFirebaseBackupSync = onCall({ region: REGION }, async (request) 
   return { ok: true, backupId: backupRef.id, summary };
 });
 
-// 26. Per-User Gemini Personalized Auto-Quiz Session Generator (Unique MCQs per Student)
+// 26. Admin-Only Gemini Session Generator (Students cannot trigger AI quiz creation)
 export const generatePersonalizedQuizSession = onCall({ region: REGION }, async (request) => {
   const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin", "quiz_editor"]);
   const data = (request.data ?? {}) as Record<string, unknown>;
   const sheetId = String(data.sheetId ?? "").trim();
   let topic = String(data.topic ?? "").trim().slice(0, 120);
-  let difficulty = String(data.difficulty ?? "medium").trim().toLowerCase();
-  let language = String(data.language ?? "bilingual").trim().toLowerCase();
+  const difficulty = String(data.difficulty ?? "medium").trim().toLowerCase();
+  const language = String(data.language ?? "bilingual").trim().toLowerCase();
   let count = Math.min(15, Math.max(3, Math.floor(Number(data.questionCount ?? 5))));
   let durationSeconds = Math.min(3600, Math.max(60, Math.floor(Number(data.durationSeconds ?? count * 60))));
   let rewardBdt = 0;
   let subjectId = String(data.subjectId ?? "ai_custom").trim();
-  let titleEn = topic ? `AI Quiz: ${topic}` : "Personalized AI Quiz";
-  let titleBn = topic ? `এআই কুইজ: ${topic}` : "ব্যক্তিগত এআই কুইজ";
+  let titleEn = topic ? `AI Quiz: ${topic}` : "Admin AI Quiz";
+  let titleBn = topic ? `এআই কুইজ: ${topic}` : "অ্যাডমিন এআই কুইজ";
 
   if (sheetId) {
     const sheetSnap = await db.collection("quiz_sheets").doc(sheetId).get();
@@ -3598,17 +3634,13 @@ export const generatePersonalizedQuizSession = onCall({ region: REGION }, async 
 
   const apiKey = await getIntegrationSecret("gemini");
   if (!apiKey) {
-    throw new HttpsError(
-      "failed-precondition",
-      "Gemini AI is not yet configured by Admin. Contact admin or try standard quizzes."
-    );
+    throw new HttpsError("failed-precondition", "GEMINI_API_KEY is not configured.");
   }
 
   const ai = new GoogleGenAI({ apiKey });
   const seed = Math.floor(Math.random() * 900000) + 100000;
-  const prompt = `Create ${count} fresh, unique, non-trivial multiple-choice questions specifically for student session #${seed} on topic: "${topic}".
+  const prompt = `Create ${count} fresh, accurate multiple-choice questions on topic: "${topic}".
 Target language: "${language}". Difficulty: "${difficulty}".
-Vary angles and avoid cliché repetition so each student receives unique questions.
 Return ONLY a valid JSON array with exact schema:
 [{
   "topic": "${topic}",
@@ -3631,7 +3663,7 @@ Return ONLY a valid JSON array with exact schema:
     });
     parsedJson = JSON.parse(response.text ?? "[]") as unknown[];
   } catch (err) {
-    throw new HttpsError("internal", err instanceof Error ? err.message : "Failed to generate personalized AI quiz.");
+    throw new HttpsError("internal", err instanceof Error ? err.message : "Failed to generate AI quiz.");
   }
 
   const drafts = validateAiDraftSchema(parsedJson);
@@ -3643,7 +3675,7 @@ Return ONLY a valid JSON array with exact schema:
     const qItem: QuestionBankItem = {
       id: qId,
       subjectId,
-      bankId: "ai_personalized",
+      bankId: "ai_admin",
       questionTextEn: d.questionTextEn,
       questionTextBn: d.questionTextBn,
       optionAEn: d.optionAEn,
@@ -3689,7 +3721,7 @@ Return ONLY a valid JSON array with exact schema:
     delayedResultRelease: false,
     certificateEnabled: false,
     rewardBdt,
-    aiPersonalized: true,
+    aiPersonalized: false,
     questionCount: clientQuestions.length,
     acceptedCount: 0,
     status: "in_progress",
@@ -3712,5 +3744,617 @@ Return ONLY a valid JSON array with exact schema:
   return { ok: true, sessionId: sessionRef.id, sheetCode: `AI-${seed}`, questionCount: clientQuestions.length };
 });
 
+// 27. Admin-Only Gemini Quiz Generator + Auto-Solver + Result Preview Publisher
+export const adminGenerateAndSolveQuiz = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin", "quiz_editor"]);
 
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const topic = String(data.topic ?? "").trim().slice(0, 140);
+  const subjectTitle = String(data.subjectTitle ?? "").trim().slice(0, 80) || topic;
+  const difficulty = String(data.difficulty ?? "medium").trim().toLowerCase();
+  const language = String(data.language ?? "bilingual").trim().toLowerCase();
+  const count = Math.min(15, Math.max(2, Math.floor(Number(data.questionCount ?? 5))));
+  const accessType = String(data.accessType ?? "free") === "paid_pack" ? "paid_pack" : "free";
+  const priceBdt = accessType === "paid_pack" ? round2(Math.max(0, Number(data.priceBdt ?? 0))) : 0;
+  const rewardBdt = round2(Math.max(0, Number(data.rewardBdt ?? 0)));
+  const publishNow = data.publishNow !== false;
 
+  if (!topic) {
+    throw new HttpsError("invalid-argument", "Quiz topic is required.");
+  }
+
+  const apiKey = await getIntegrationSecret("gemini");
+  if (!apiKey) {
+    throw new HttpsError(
+      "failed-precondition",
+      "GEMINI_API_KEY is not configured. Save your Gemini API Key in Admin Backup & Keys first."
+    );
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+  const genPrompt = `Generate ${count} accurate, non-duplicate multiple-choice educational questions about "${topic}".
+Target language mode: "${language}". Difficulty: "${difficulty}".
+Return strictly a JSON array of objects matching this exact schema:
+[{
+  "topic": "${topic}",
+  "questionTextEn": "English stem",
+  "questionTextBn": "বাংলা প্রশ্ন",
+  "optionAEn": "...", "optionBEn": "...", "optionCEn": "...", "optionDEn": "...",
+  "optionABn": "...", "optionBBn": "...", "optionCBn": "...", "optionDBn": "...",
+  "correctOption": "A" | "B" | "C" | "D",
+  "explanationEn": "Clear step-by-step solution in English",
+  "explanationBn": "ধাপে ধাপে ব্যাখ্যা বাংলায়",
+  "difficulty": "easy" | "medium" | "hard"
+}]`;
+
+  let parsedGen: unknown[];
+  try {
+    const res = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: genPrompt,
+      config: { responseMimeType: "application/json" },
+    });
+    parsedGen = JSON.parse(res.text ?? "[]") as unknown[];
+  } catch (err) {
+    throw new HttpsError("internal", err instanceof Error ? err.message : "Gemini generation failed.");
+  }
+
+  let drafts = validateAiDraftSchema(parsedGen);
+
+  // Second pass: Gemini Auto-Solver verifies every answer key & enriches explanations
+  try {
+    const solveInput = drafts.map((d, index) => ({
+      index,
+      questionTextEn: d.questionTextEn,
+      optionA: d.optionAEn,
+      optionB: d.optionBEn,
+      optionC: d.optionCEn,
+      optionD: d.optionDEn,
+    }));
+    const solveRes = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: `Solve each MCQ below independently and verify the exact correct option (A, B, C, or D) plus a clear solution explanation in English and Bengali.
+Return ONLY a JSON array:
+[{"index": 0, "correctOption": "A", "explanationEn": "...", "explanationBn": "..."}]
+Questions: ${JSON.stringify(solveInput)}`,
+      config: { responseMimeType: "application/json" },
+    });
+    const solvedArr = JSON.parse(solveRes.text ?? "[]") as Array<{
+      index?: number;
+      correctOption?: string;
+      explanationEn?: string;
+      explanationBn?: string;
+    }>;
+    if (Array.isArray(solvedArr)) {
+      const byIndex = new Map<number, typeof solvedArr[number]>();
+      solvedArr.forEach((row) => {
+        if (typeof row.index === "number") byIndex.set(row.index, row);
+      });
+      drafts = drafts.map((d, idx) => {
+        const solved = byIndex.get(idx);
+        const opt = String(solved?.correctOption ?? "").trim().toUpperCase();
+        if (opt === "A" || opt === "B" || opt === "C" || opt === "D") {
+          return {
+            ...d,
+            correctOption: opt as OptionLetter,
+            explanationEn: String(solved?.explanationEn ?? d.explanationEn).trim() || d.explanationEn,
+            explanationBn: String(solved?.explanationBn ?? d.explanationBn).trim() || d.explanationBn,
+          };
+        }
+        return d;
+      });
+    }
+  } catch {
+    // Preserve initial validated solutions if second verification pass fails transiently
+  }
+
+  // Ensure subject & bank exist
+  const slug = subjectTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 28) || "general";
+  const subjectRef = db.collection("subjects").doc(`subj_${slug}`);
+  const bankRef = db.collection("question_banks").doc();
+  const sheetRef = db.collection("quiz_sheets").doc();
+  const sheetCode = `QZ-${Math.floor(1000 + Math.random() * 9000)}`;
+  const sheetStatus = publishNow ? "published" : "draft";
+  const qStatus = publishNow ? "approved" : "draft";
+
+  const batch = db.batch();
+  const existingSubject = await subjectRef.get();
+  if (!existingSubject.exists) {
+    batch.set(subjectRef, {
+      nameEn: subjectTitle,
+      nameBn: subjectTitle,
+      descriptionEn: `Curated quizzes for ${subjectTitle}`,
+      descriptionBn: `${subjectTitle} বিষয়ক কুইজ`,
+      iconName: "school",
+      order: 10,
+      archived: false,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  batch.set(bankRef, {
+    titleEn: `${topic} Bank`,
+    titleBn: `${topic} প্রশ্ন ব্যাংক`,
+    subjectId: subjectRef.id,
+    createdBy: caller.uid,
+    aiGenerated: true,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  const solvedQuestions: Array<Record<string, unknown>> = [];
+  drafts.forEach((d, idx) => {
+    const qRef = db.collection("questions").doc();
+    batch.set(qRef, {
+      ...d,
+      subjectId: subjectRef.id,
+      bankId: bankRef.id,
+      status: qStatus,
+      aiGenerated: true,
+      aiSolved: true,
+      modelName: "gemini-2.5-flash",
+      version: 1,
+      createdBy: caller.uid,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    solvedQuestions.push({
+      number: idx + 1,
+      id: qRef.id,
+      questionTextEn: d.questionTextEn,
+      questionTextBn: d.questionTextBn,
+      optionAEn: d.optionAEn,
+      optionBEn: d.optionBEn,
+      optionCEn: d.optionCEn,
+      optionDEn: d.optionDEn,
+      correctOption: d.correctOption,
+      explanationEn: d.explanationEn,
+      explanationBn: d.explanationBn,
+    });
+  });
+
+  batch.set(sheetRef, {
+    titleEn: topic,
+    titleBn: topic,
+    descriptionEn: `${drafts.length} questions • Auto-verified answers ready`,
+    descriptionBn: `${drafts.length}টি প্রশ্ন • উত্তরসহ যাচাইকৃত`,
+    subjectId: subjectRef.id,
+    bankId: bankRef.id,
+    sheetCode,
+    accessType,
+    priceBdt,
+    rewardBdt,
+    aiPersonalized: false,
+    difficulty,
+    durationSeconds: Math.max(120, drafts.length * 60),
+    questionCount: drafts.length,
+    marksPerQuestion: 1,
+    negativeMarks: 0,
+    passPercentage: 40,
+    attemptLimit: 5,
+    answerPolicy: "editable_until_submit",
+    featured: publishNow,
+    dailyChallenge: false,
+    certificateEnabled: true,
+    status: sheetStatus,
+    createdBy: caller.uid,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  await batch.commit();
+
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: "ADMIN_GEMINI_GENERATE_SOLVE_QUIZ",
+    targetType: "quiz_sheet",
+    targetId: sheetRef.id,
+    details: `Sheet ${sheetCode} (${topic}): ${drafts.length} questions generated & auto-solved (${sheetStatus})`,
+  });
+
+  return {
+    ok: true,
+    sheetId: sheetRef.id,
+    sheetCode,
+    subjectId: subjectRef.id,
+    bankId: bankRef.id,
+    title: topic,
+    status: sheetStatus,
+    questionCount: drafts.length,
+    solvedQuestions,
+  };
+});
+
+// 28. Admin-Only Custom Question Auto-Solver with Gemini
+export const adminSolveQuestionWithGemini = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin", "quiz_editor"]);
+
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const questionText = String(data.questionText ?? "").trim().slice(0, 1200);
+  const optionA = String(data.optionA ?? "").trim().slice(0, 300);
+  const optionB = String(data.optionB ?? "").trim().slice(0, 300);
+  const optionC = String(data.optionC ?? "").trim().slice(0, 300);
+  const optionD = String(data.optionD ?? "").trim().slice(0, 300);
+
+  if (!questionText) {
+    throw new HttpsError("invalid-argument", "Question text is required.");
+  }
+
+  const apiKey = await getIntegrationSecret("gemini");
+  if (!apiKey) {
+    throw new HttpsError("failed-precondition", "GEMINI_API_KEY is not configured.");
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+  const optionsText = [
+    optionA ? `A) ${optionA}` : "",
+    optionB ? `B) ${optionB}` : "",
+    optionC ? `C) ${optionC}` : "",
+    optionD ? `D) ${optionD}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const prompt = `Solve the following question accurately and return strictly JSON:
+{
+  "correctOption": "A" | "B" | "C" | "D" | "N/A",
+  "answerText": "Concise final answer",
+  "explanationEn": "Clear step-by-step explanation in English",
+  "explanationBn": "সহজ বাংলায় সমাধান ও ব্যাখ্যা"
+}
+Question: ${questionText}
+${optionsText ? `Options:\n${optionsText}` : ""}`;
+
+  try {
+    const res = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: prompt,
+      config: { responseMimeType: "application/json" },
+    });
+    const parsed = JSON.parse(res.text ?? "{}") as {
+      correctOption?: string;
+      answerText?: string;
+      explanationEn?: string;
+      explanationBn?: string;
+    };
+    return {
+      ok: true,
+      correctOption: String(parsed.correctOption ?? "N/A").trim(),
+      answerText: String(parsed.answerText ?? "").trim(),
+      explanationEn: String(parsed.explanationEn ?? "").trim(),
+      explanationBn: String(parsed.explanationBn ?? "").trim(),
+    };
+  } catch (err) {
+    throw new HttpsError("internal", err instanceof Error ? err.message : "Failed to solve question with Gemini.");
+  }
+});
+
+// 29. Sync Caller's Server Admin Role (RTDB boolean /admins/{uid}: true, Bootstrap UID, or Firestore role -> Auth Claims + Firestore)
+export const syncMyAdminClaims = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  const role = await getCallerRole(caller.uid, caller.email, caller.emailVerified);
+  const isStaff = ["admin", "super_admin", "quiz_editor", "moderator", "support_agent", "finance_viewer"].includes(role);
+  const isAdminPanelRole = ["admin", "super_admin", "quiz_editor"].includes(role);
+
+  await auth.setCustomUserClaims(caller.uid, {
+    role,
+    admin: isAdminPanelRole,
+  });
+
+  if (isAdminPanelRole) {
+    await db.collection("roles").doc(caller.uid).set(
+      {
+        userId: caller.uid,
+        email: caller.email,
+        role,
+        active: true,
+        assignedBy: "system_sync",
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await db.collection("admins").doc(caller.uid).set(
+      {
+        userId: caller.uid,
+        email: caller.email,
+        role,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await db.collection("users").doc(caller.uid).set(
+      { role, updatedAt: FieldValue.serverTimestamp() },
+      { merge: true }
+    ).catch(() => undefined);
+    const rtdbSnap = await rtdb.ref(`admins/${caller.uid}`).once("value").catch(() => null);
+    if (!rtdbSnap || !rtdbSnap.exists()) {
+      await rtdb.ref(`admins/${caller.uid}`).set(true).catch(() => undefined);
+    }
+  }
+
+  return {
+    ok: true,
+    uid: caller.uid,
+    role,
+    isAdmin: isStaff,
+    isAdminPanelRole,
+  };
+});
+
+// 30. Grant or Revoke Admin Role by UID (Synced to Firestore roles/admins, RTDB /admins/{uid}, and Auth Claims)
+export const addAdminByUid = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  const callerRole = await requireRole(caller, ["admin", "super_admin"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.targetUid ?? "").trim();
+  const role = String(data.role ?? "admin").trim();
+  const active = data.active !== false;
+
+  if (!targetUid || targetUid.length < 4 || targetUid.length > 128) {
+    throw new HttpsError("invalid-argument", "Valid targetUid is required.");
+  }
+  if (!["admin", "super_admin", "quiz_editor", "moderator", "support_agent", "finance_viewer"].includes(role)) {
+    throw new HttpsError("invalid-argument", "Invalid admin role.");
+  }
+  if (role === "super_admin" && callerRole !== "super_admin") {
+    throw new HttpsError("permission-denied", "Only super_admin can assign super_admin.");
+  }
+  if (!active && (targetUid === BOOTSTRAP_SUPER_ADMIN_UID || targetUid === caller.uid)) {
+    throw new HttpsError("failed-precondition", "Cannot revoke primary bootstrap super admin or yourself.");
+  }
+
+  let targetEmail = "";
+  try {
+    const rec = await auth.getUser(targetUid);
+    targetEmail = (rec.email ?? "").trim().toLowerCase();
+  } catch {
+    throw new HttpsError("not-found", `No Firebase Auth account found for UID ${targetUid}.`);
+  }
+
+  const effectiveRole = active ? role : "user";
+  const isStaff = active && ["admin", "super_admin", "quiz_editor"].includes(role);
+
+  await db.collection("roles").doc(targetUid).set(
+    {
+      userId: targetUid,
+      email: targetEmail,
+      role: effectiveRole,
+      active,
+      assignedBy: caller.uid,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  if (isStaff) {
+    if (role === "admin" || role === "super_admin") {
+      await db.collection("admins").doc(targetUid).set({
+        userId: targetUid,
+        email: targetEmail,
+        role,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    await rtdb.ref(`admins/${targetUid}`).set({
+      role,
+      email: targetEmail,
+      active: true,
+    }).catch(() => undefined);
+  } else {
+    await db.collection("admins").doc(targetUid).delete().catch(() => undefined);
+    await rtdb.ref(`admins/${targetUid}`).remove().catch(() => undefined);
+  }
+
+  await auth.setCustomUserClaims(targetUid, { role: effectiveRole, admin: isStaff });
+  await db.collection("users").doc(targetUid).set(
+    { role: effectiveRole, updatedAt: FieldValue.serverTimestamp() },
+    { merge: true }
+  ).catch(() => undefined);
+
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: active ? "ADD_ADMIN_BY_UID" : "REVOKE_ADMIN_BY_UID",
+    targetType: "role",
+    targetId: targetUid,
+    details: `UID ${targetUid} (${targetEmail}) -> role=${role}, active=${active}`,
+  });
+
+  return { ok: true, uid: targetUid, email: targetEmail, role: effectiveRole, active };
+});
+
+// 31. Admin User Management: List Users, Ban/Unban User, Delete User
+export const adminListUsers = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+
+  const [authList, usersSnap, rolesSnap, rtdbAdminsSnap] = await Promise.all([
+    auth.listUsers(200),
+    db.collection("users").limit(300).get(),
+    db.collection("roles").limit(300).get(),
+    rtdb.ref("admins").once("value").catch(() => null),
+  ]);
+
+  const firestoreUsers = new Map<string, Record<string, unknown>>();
+  usersSnap.docs.forEach((d) => firestoreUsers.set(d.id, d.data()));
+
+  const roleMap = new Map<string, string>();
+  rolesSnap.docs.forEach((d) => {
+    const r = d.data();
+    if (r?.active === true && typeof r.role === "string") {
+      roleMap.set(d.id, r.role);
+    }
+  });
+  if (rtdbAdminsSnap && rtdbAdminsSnap.exists()) {
+    const val = rtdbAdminsSnap.val() as Record<string, unknown> | null;
+    if (val && typeof val === "object") {
+      Object.entries(val).forEach(([uidKey, entry]) => {
+        const resolved = resolveAdminRoleFromRtdbValue(entry);
+        if (resolved && !roleMap.has(uidKey)) {
+          roleMap.set(uidKey, resolved);
+        }
+      });
+    }
+  }
+
+  const seenUids = new Set<string>();
+  const combined: Array<Record<string, unknown>> = [];
+
+  for (const u of authList.users) {
+    seenUids.add(u.uid);
+    const fsData = firestoreUsers.get(u.uid);
+    const email = (u.email ?? String(fsData?.email ?? "")).trim();
+    const isBoot = u.uid === BOOTSTRAP_SUPER_ADMIN_UID || (email.toLowerCase() === BOOTSTRAP_SUPER_ADMIN_EMAIL && u.emailVerified);
+    const role = isBoot ? "super_admin" : (roleMap.get(u.uid) ?? String(fsData?.role ?? "user"));
+    const status = u.disabled ? "suspended" : String(fsData?.status ?? "active");
+    combined.push({
+      uid: u.uid,
+      email,
+      displayName: String(fsData?.displayName ?? fsData?.fullName ?? u.displayName ?? "Student"),
+      photoUrl: String(fsData?.photoUrl ?? u.photoURL ?? ""),
+      role,
+      status,
+      emailVerified: u.emailVerified,
+      disabled: u.disabled,
+      createdAtMs: u.metadata.creationTime ? Date.parse(u.metadata.creationTime) || 0 : 0,
+    });
+  }
+
+  firestoreUsers.forEach((fsData, uidKey) => {
+    if (seenUids.has(uidKey)) return;
+    combined.push({
+      uid: uidKey,
+      email: String(fsData.email ?? ""),
+      displayName: String(fsData.displayName ?? fsData.fullName ?? "Student"),
+      photoUrl: String(fsData.photoUrl ?? ""),
+      role: roleMap.get(uidKey) ?? String(fsData.role ?? "user"),
+      status: String(fsData.status ?? "active"),
+      emailVerified: fsData.emailVerified === true,
+      disabled: fsData.status === "suspended",
+      createdAtMs: 0,
+    });
+  });
+
+  combined.sort((a, b) => Number(b.createdAtMs ?? 0) - Number(a.createdAtMs ?? 0));
+  return { ok: true, users: combined };
+});
+
+export const adminSetUserStatus = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.targetUid ?? "").trim();
+  const banned = data.banned === true;
+
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "targetUid is required.");
+  }
+  if (targetUid === caller.uid || targetUid === BOOTSTRAP_SUPER_ADMIN_UID) {
+    throw new HttpsError("failed-precondition", "Cannot suspend yourself or primary super admin.");
+  }
+
+  const nextStatus = banned ? "suspended" : "active";
+  await auth.updateUser(targetUid, { disabled: banned });
+  if (banned) {
+    await auth.revokeRefreshTokens(targetUid).catch(() => undefined);
+  }
+  await db.collection("users").doc(targetUid).set(
+    {
+      status: nextStatus,
+      accountStatus: nextStatus,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await rtdb.ref(`users/${targetUid}/status`).set(nextStatus).catch(() => undefined);
+
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: banned ? "BAN_USER" : "UNBAN_USER",
+    targetType: "user",
+    targetId: targetUid,
+    details: `Set status=${nextStatus} for ${targetUid}`,
+  });
+
+  return { ok: true, uid: targetUid, status: nextStatus };
+});
+
+export const adminDeleteUser = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const targetUid = String(data.targetUid ?? "").trim();
+
+  if (!targetUid) {
+    throw new HttpsError("invalid-argument", "targetUid is required.");
+  }
+  if (targetUid === caller.uid || targetUid === BOOTSTRAP_SUPER_ADMIN_UID) {
+    throw new HttpsError("failed-precondition", "Cannot delete yourself or primary super admin.");
+  }
+
+  await auth.deleteUser(targetUid).catch((err) => {
+    const code = (err as { code?: string })?.code;
+    if (code !== "auth/user-not-found") throw err;
+  });
+
+  await Promise.all([
+    db.collection("roles").doc(targetUid).delete().catch(() => undefined),
+    db.collection("admins").doc(targetUid).delete().catch(() => undefined),
+    db.collection("user_preferences").doc(targetUid).delete().catch(() => undefined),
+    db.collection("users").doc(targetUid).delete().catch(() => undefined),
+    rtdb.ref(`admins/${targetUid}`).remove().catch(() => undefined),
+    rtdb.ref(`users/${targetUid}`).remove().catch(() => undefined),
+  ]);
+
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: "DELETE_USER",
+    targetType: "user",
+    targetId: targetUid,
+    details: `Deleted account & profile for ${targetUid}`,
+  });
+
+  return { ok: true, uid: targetUid };
+});
+
+// 32. Update Global App Feature Settings (Admin / Super Admin)
+export const adminUpdatePublicSettings = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+
+  const payload: Record<string, unknown> = {
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  if (typeof data.walletEnabled === "boolean") payload.walletEnabled = data.walletEnabled;
+  if (typeof data.sliderEnabled === "boolean") payload.sliderEnabled = data.sliderEnabled;
+  if (typeof data.leaderboardEnabled === "boolean") payload.leaderboardEnabled = data.leaderboardEnabled;
+  if (typeof data.maintenanceMode === "boolean") payload.maintenanceMode = data.maintenanceMode;
+  if (typeof data.showWalletShortcut === "boolean") payload.showWalletShortcut = data.showWalletShortcut;
+  if (typeof data.rewardsEnabled === "boolean") payload.rewardsEnabled = data.rewardsEnabled;
+  if (typeof data.learningPointsEnabled === "boolean") payload.learningPointsEnabled = data.learningPointsEnabled;
+
+  await db.collection("app_config").doc("public_settings").set(payload, { merge: true });
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: "UPDATE_PUBLIC_SETTINGS",
+    targetType: "app_config",
+    targetId: "public_settings",
+    details: JSON.stringify(data),
+  });
+
+  return { ok: true };
+});

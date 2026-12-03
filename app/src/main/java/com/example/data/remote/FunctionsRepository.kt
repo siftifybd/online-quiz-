@@ -1,5 +1,11 @@
 package com.example.data.remote
 
+import android.content.Context
+import com.example.core.security.SecureApiKeyStore
+import com.example.data.model.AdminGeneratedQuizResult
+import com.example.data.model.AdminManagedUser
+import com.example.data.model.AdminSolvedQuestionItem
+import com.example.data.model.AdminSolvedSingleQuestion
 import com.example.data.model.LeaderboardEntry
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CancellationException
@@ -34,62 +40,49 @@ data class WithdrawSubmissionResult(
 )
 
 class FunctionsRepository(
+    private val context: Context? = null,
     private val functions: FirebaseFunctions = FirebaseFunctions.getInstance("asia-southeast1")
 ) {
-    suspend fun createQuizSession(sheetId: String, sheetCode: String? = null): Result<CreatedSessionResult> {
+    private val adminFallback by lazy { FirestoreAdminFallbackRepository(context = context) }
+    private val quizAiFallback by lazy { FirestoreQuizAndAiFallbackRepository(context = context) }
+
+    private suspend inline fun <T> callWithFallback(
+        callableName: String,
+        payload: Map<String, Any>,
+        crossinline mapSuccess: (Map<*, *>) -> T,
+        crossinline fallback: suspend () -> Result<T>
+    ): Result<T> {
         return try {
-            val payload = hashMapOf<String, Any>(
-                "sheetId" to sheetId,
-                "idempotencyKey" to UUID.randomUUID().toString()
-            )
-            if (!sheetCode.isNullOrBlank()) {
-                payload["sheetCode"] = sheetCode.trim()
-            }
-            val result = functions
-                .getHttpsCallable("createQuizSession")
-                .call(payload)
-                .await()
+            val result = functions.getHttpsCallable(callableName).call(payload).await()
             val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            val sessionId = map["sessionId"] as? String ?: error("Missing sessionId from server")
-            val code = map["sheetCode"] as? String ?: (sheetCode ?: "")
-            Result.success(CreatedSessionResult(sessionId = sessionId, sheetCode = code))
+            Result.success(mapSuccess(map))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            if (isFunctionNotDeployed(e)) {
+                fallback()
+            } else {
+                Result.failure(e)
+            }
         }
     }
 
-    suspend fun generatePersonalizedQuizSession(
-        topic: String,
-        sheetId: String? = null,
-        subjectId: String? = null,
-        difficulty: String = "medium",
-        language: String = "bilingual",
-        questionCount: Int = 5
-    ): Result<CreatedSessionResult> {
-        return try {
-            val payload = hashMapOf<String, Any>(
-                "topic" to topic.trim(),
-                "difficulty" to difficulty,
-                "language" to language,
-                "questionCount" to questionCount.coerceIn(3, 15)
-            )
-            if (!sheetId.isNullOrBlank()) payload["sheetId"] = sheetId
-            if (!subjectId.isNullOrBlank()) payload["subjectId"] = subjectId
-            val result = functions
-                .getHttpsCallable("generatePersonalizedQuizSession")
-                .call(payload)
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            val sessionId = map["sessionId"] as? String ?: error("Missing sessionId from Gemini generator")
-            val code = map["sheetCode"] as? String ?: ""
-            Result.success(CreatedSessionResult(sessionId = sessionId, sheetCode = code))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+    suspend fun createQuizSession(sheetId: String, sheetCode: String? = null): Result<CreatedSessionResult> {
+        val payload = hashMapOf<String, Any>(
+            "sheetId" to sheetId,
+            "idempotencyKey" to UUID.randomUUID().toString()
+        )
+        if (!sheetCode.isNullOrBlank()) payload["sheetCode"] = sheetCode.trim()
+        return callWithFallback(
+            callableName = "createQuizSession",
+            payload = payload,
+            mapSuccess = { map ->
+                val sessionId = map["sessionId"] as? String ?: error("Missing sessionId from server")
+                val code = map["sheetCode"] as? String ?: (sheetCode ?: "")
+                CreatedSessionResult(sessionId = sessionId, sheetCode = code)
+            },
+            fallback = { quizAiFallback.createQuizSession(sheetId, sheetCode) }
+        )
     }
 
     suspend fun saveQuizAnswer(
@@ -98,171 +91,109 @@ class FunctionsRepository(
         selectedOption: String,
         answerPolicy: String
     ): Result<Boolean> {
-        val callableName = if (answerPolicy == "editable_until_submit") {
-            "updateEditableAnswer"
-        } else {
-            "saveFirstAnswer"
-        }
-        return try {
-            val payload = hashMapOf(
+        val callableName = if (answerPolicy == "editable_until_submit") "updateEditableAnswer" else "saveFirstAnswer"
+        return callWithFallback(
+            callableName = callableName,
+            payload = mapOf(
                 "sessionId" to sessionId,
                 "questionId" to questionId,
                 "selectedOption" to selectedOption
-            )
-            val result = functions
-                .getHttpsCallable(callableName)
-                .call(payload)
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            val locked = map["locked"] as? Boolean ?: (answerPolicy != "editable_until_submit")
-            Result.success(locked)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+            ),
+            mapSuccess = { map -> map["locked"] as? Boolean ?: (answerPolicy != "editable_until_submit") },
+            fallback = { quizAiFallback.saveQuizAnswer(sessionId, questionId, selectedOption, answerPolicy) }
+        )
     }
 
-    suspend fun submitQuiz(
-        sessionId: String,
-        idempotencyKey: String
-    ): Result<SubmittedQuizResult> {
-        return try {
-            val payload = hashMapOf(
-                "sessionId" to sessionId,
-                "idempotencyKey" to idempotencyKey
-            )
-            val result = functions
-                .getHttpsCallable("submitQuiz")
-                .call(payload)
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            val resultId = map["resultId"] as? String ?: error("Missing resultId")
-            val score = (map["score"] as? Number)?.toDouble() ?: 0.0
-            val totalMarks = (map["totalMarks"] as? Number)?.toDouble() ?: 0.0
-            Result.success(SubmittedQuizResult(resultId = resultId, score = score, totalMarks = totalMarks))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+    suspend fun submitQuiz(sessionId: String, idempotencyKey: String): Result<SubmittedQuizResult> {
+        return callWithFallback(
+            callableName = "submitQuiz",
+            payload = mapOf("sessionId" to sessionId, "idempotencyKey" to idempotencyKey),
+            mapSuccess = { map ->
+                SubmittedQuizResult(
+                    resultId = map["resultId"] as? String ?: error("Missing resultId"),
+                    score = (map["score"] as? Number)?.toDouble() ?: 0.0,
+                    totalMarks = (map["totalMarks"] as? Number)?.toDouble() ?: 0.0
+                )
+            },
+            fallback = { quizAiFallback.submitQuiz(sessionId) }
+        )
     }
 
     suspend fun redeemCoupon(code: String): Result<String> {
-        return try {
-            val result = functions
-                .getHttpsCallable("redeemCoupon")
-                .call(hashMapOf("code" to code.trim().uppercase()))
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            val message = map["message"] as? String ?: "Coupon redeemed"
-            Result.success(message)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        return callWithFallback(
+            callableName = "redeemCoupon",
+            payload = mapOf("code" to code.trim().uppercase()),
+            mapSuccess = { map -> map["message"] as? String ?: "Coupon redeemed" },
+            fallback = { quizAiFallback.redeemCoupon(code) }
+        )
     }
 
     suspend fun exportUserData(): Result<String> {
-        return try {
-            val result = functions
-                .getHttpsCallable("exportUserData")
-                .call(emptyMap<String, Any>())
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(map["summary"] as? String ?: "Data export prepared")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        return callWithFallback(
+            callableName = "exportUserData",
+            payload = emptyMap(),
+            mapSuccess = { map -> map["summary"] as? String ?: "Data export prepared" },
+            fallback = { quizAiFallback.exportUserData() }
+        )
     }
 
     suspend fun requestAccountDeletion(): Result<String> {
-        return try {
-            val result = functions
-                .getHttpsCallable("requestAccountDeletion")
-                .call(emptyMap<String, Any>())
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(map["message"] as? String ?: "Deletion request submitted")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        return callWithFallback(
+            callableName = "requestAccountDeletion",
+            payload = emptyMap(),
+            mapSuccess = { map -> map["message"] as? String ?: "Deletion request submitted" },
+            fallback = { quizAiFallback.requestAccountDeletion() }
+        )
     }
 
-    suspend fun redeemLearningBenefit(
-        benefitId: String? = null,
-        sheetId: String? = null
-    ): Result<Long> {
-        return try {
-            val payload = hashMapOf<String, Any>()
-            if (!benefitId.isNullOrBlank()) payload["benefitId"] = benefitId
-            if (!sheetId.isNullOrBlank()) payload["sheetId"] = sheetId
-            val result = functions
-                .getHttpsCallable("redeemLearningBenefit")
-                .call(payload)
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            val remaining = (map["availablePoints"] as? Number)?.toLong() ?: 0L
-            Result.success(remaining)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+    suspend fun redeemLearningBenefit(benefitId: String? = null, sheetId: String? = null): Result<Long> {
+        val payload = hashMapOf<String, Any>()
+        if (!benefitId.isNullOrBlank()) payload["benefitId"] = benefitId
+        if (!sheetId.isNullOrBlank()) payload["sheetId"] = sheetId
+        return callWithFallback(
+            callableName = "redeemLearningBenefit",
+            payload = payload,
+            mapSuccess = { map -> (map["availablePoints"] as? Number)?.toLong() ?: 0L },
+            fallback = { quizAiFallback.redeemLearningBenefit(benefitId, sheetId) }
+        )
     }
 
-    suspend fun getLeaderboard(
-        sheetId: String? = null,
-        limit: Int = 25
-    ): Result<List<LeaderboardEntry>> {
-        return try {
-            val payload = hashMapOf<String, Any>("limit" to limit.coerceIn(1, 50))
-            if (!sheetId.isNullOrBlank()) {
-                payload["sheetId"] = sheetId
-            }
-            val result = functions
-                .getHttpsCallable("getLeaderboard")
-                .call(payload)
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            val enabled = map["enabled"] as? Boolean ?: true
-            if (!enabled) {
-                return Result.success(emptyList())
-            }
-            val rawList = map["entries"] as? List<*> ?: emptyList<Any>()
-            val entries = rawList.mapNotNull { item ->
-                val row = item as? Map<*, *> ?: return@mapNotNull null
-                LeaderboardEntry(
-                    rank = (row["rank"] as? Number)?.toInt() ?: 0,
-                    maskedName = row["maskedName"] as? String ?: "Student",
-                    isCurrentUser = row["isCurrentUser"] as? Boolean ?: false,
-                    sheetId = row["sheetId"] as? String,
-                    titleEn = row["titleEn"] as? String ?: "",
-                    titleBn = row["titleBn"] as? String ?: "",
-                    bestPercentage = (row["bestPercentage"] as? Number)?.toDouble() ?: 0.0,
-                    avgAccuracy = (row["avgAccuracy"] as? Number)?.toDouble() ?: 0.0,
-                    bestScore = (row["bestScore"] as? Number)?.toDouble() ?: 0.0,
-                    totalMarks = (row["totalMarks"] as? Number)?.toDouble() ?: 0.0,
-                    attemptsCount = (row["attemptsCount"] as? Number)?.toInt() ?: 0,
-                    bestTimeSeconds = (row["bestTimeSeconds"] as? Number)?.toLong() ?: 0L
-                )
-            }
-            Result.success(entries)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+    suspend fun getLeaderboard(sheetId: String? = null, limit: Int = 25): Result<List<LeaderboardEntry>> {
+        val payload = hashMapOf<String, Any>("limit" to limit.coerceIn(1, 50))
+        if (!sheetId.isNullOrBlank()) payload["sheetId"] = sheetId
+        return callWithFallback(
+            callableName = "getLeaderboard",
+            payload = payload,
+            mapSuccess = { map ->
+                val enabled = map["enabled"] as? Boolean ?: true
+                if (!enabled) return@callWithFallback emptyList()
+                val rawList = map["entries"] as? List<*> ?: emptyList<Any>()
+                rawList.mapNotNull { item ->
+                    val row = item as? Map<*, *> ?: return@mapNotNull null
+                    LeaderboardEntry(
+                        rank = (row["rank"] as? Number)?.toInt() ?: 0,
+                        maskedName = row["maskedName"] as? String ?: "Student",
+                        isCurrentUser = row["isCurrentUser"] as? Boolean ?: false,
+                        sheetId = row["sheetId"] as? String,
+                        titleEn = row["titleEn"] as? String ?: "",
+                        titleBn = row["titleBn"] as? String ?: "",
+                        bestPercentage = (row["bestPercentage"] as? Number)?.toDouble() ?: 0.0,
+                        avgAccuracy = (row["avgAccuracy"] as? Number)?.toDouble() ?: 0.0,
+                        bestScore = (row["bestScore"] as? Number)?.toDouble() ?: 0.0,
+                        totalMarks = (row["totalMarks"] as? Number)?.toDouble() ?: 0.0,
+                        attemptsCount = (row["attemptsCount"] as? Number)?.toInt() ?: 0,
+                        bestTimeSeconds = (row["bestTimeSeconds"] as? Number)?.toLong() ?: 0L
+                    )
+                }
+            },
+            fallback = { quizAiFallback.getLeaderboard(sheetId, limit) }
+        )
     }
 
     // --- Wallet, Deposit & Withdrawal Callables ---
 
-    suspend fun getWalletDashboard(): Result<Unit> = runCallableUnit("getWalletDashboard", emptyMap())
+    suspend fun getWalletDashboard(): Result<Unit> =
+        callWithFallback("getWalletDashboard", emptyMap(), { Unit }, { adminFallback.getWalletDashboard() })
 
     suspend fun submitDepositRequest(
         provider: String,
@@ -270,16 +201,15 @@ class FunctionsRepository(
         trxId: String,
         senderNumber: String = ""
     ): Result<DepositSubmissionResult> {
-        return try {
-            val payload = hashMapOf<String, Any>(
+        return callWithFallback(
+            callableName = "submitDepositRequest",
+            payload = mapOf(
                 "provider" to provider.trim().lowercase(),
                 "amount" to amount,
                 "trxId" to trxId.trim().uppercase(),
                 "senderNumber" to senderNumber.trim()
-            )
-            val result = functions.getHttpsCallable("submitDepositRequest").call(payload).await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(
+            ),
+            mapSuccess = { map ->
                 DepositSubmissionResult(
                     requestId = map["requestId"] as? String ?: "",
                     status = map["status"] as? String ?: "pending",
@@ -287,12 +217,9 @@ class FunctionsRepository(
                     newBalance = (map["newBalance"] as? Number)?.toDouble() ?: 0.0,
                     amount = (map["amount"] as? Number)?.toDouble() ?: amount
                 )
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+            },
+            fallback = { adminFallback.submitDepositRequest(provider, amount, trxId, senderNumber) }
+        )
     }
 
     suspend fun saveWithdrawalPinAndAccount(
@@ -301,21 +228,18 @@ class FunctionsRepository(
         pin: String,
         currentPin: String = ""
     ): Result<String> {
-        return try {
-            val payload = hashMapOf<String, Any>(
-                "provider" to provider.trim().lowercase(),
-                "accountNumber" to accountNumber.trim(),
-                "pin" to pin.trim()
-            )
-            if (currentPin.isNotBlank()) payload["currentPin"] = currentPin.trim()
-            val result = functions.getHttpsCallable("saveWithdrawalPinAndAccount").call(payload).await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(map["savedAccountMasked"] as? String ?: accountNumber.trim())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        val payload = hashMapOf<String, Any>(
+            "provider" to provider.trim().lowercase(),
+            "accountNumber" to accountNumber.trim(),
+            "pin" to pin.trim()
+        )
+        if (currentPin.isNotBlank()) payload["currentPin"] = currentPin.trim()
+        return callWithFallback(
+            callableName = "saveWithdrawalPinAndAccount",
+            payload = payload,
+            mapSuccess = { map -> map["savedAccountMasked"] as? String ?: accountNumber.trim() },
+            fallback = { adminFallback.saveWithdrawalPinAndAccount(provider, accountNumber, pin, currentPin) }
+        )
     }
 
     suspend fun submitWithdrawalRequest(
@@ -324,16 +248,15 @@ class FunctionsRepository(
         amount: Double,
         pin: String
     ): Result<WithdrawSubmissionResult> {
-        return try {
-            val payload = hashMapOf<String, Any>(
+        return callWithFallback(
+            callableName = "submitWithdrawalRequest",
+            payload = mapOf(
                 "provider" to provider.trim().lowercase(),
                 "accountNumber" to accountNumber.trim(),
                 "amount" to amount,
                 "pin" to pin.trim()
-            )
-            val result = functions.getHttpsCallable("submitWithdrawalRequest").call(payload).await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(
+            ),
+            mapSuccess = { map ->
                 WithdrawSubmissionResult(
                     requestId = map["requestId"] as? String ?: "",
                     status = map["status"] as? String ?: "pending",
@@ -341,41 +264,36 @@ class FunctionsRepository(
                     newBalance = (map["newBalance"] as? Number)?.toDouble() ?: 0.0,
                     accountMasked = map["accountMasked"] as? String ?: accountNumber.trim()
                 )
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+            },
+            fallback = { adminFallback.submitWithdrawalRequest(provider, accountNumber, amount, pin) }
+        )
     }
 
     suspend fun unlockQuizWithWallet(sheetId: String): Result<Double> {
-        return try {
-            val result = functions
-                .getHttpsCallable("unlockQuizWithWallet")
-                .call(hashMapOf("sheetId" to sheetId))
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success((map["newBalance"] as? Number)?.toDouble() ?: 0.0)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        return callWithFallback(
+            callableName = "unlockQuizWithWallet",
+            payload = mapOf("sheetId" to sheetId),
+            mapSuccess = { map -> (map["newBalance"] as? Number)?.toDouble() ?: 0.0 },
+            fallback = { adminFallback.unlockQuizWithWallet(sheetId) }
+        )
     }
 
     // --- Admin Portal Callables ---
 
     suspend fun reviewDepositRequest(requestId: String, action: String, adminNote: String = ""): Result<Unit> =
-        runCallableUnit(
-            "reviewDepositRequest",
-            mapOf("requestId" to requestId, "action" to action, "adminNote" to adminNote)
+        callWithFallback(
+            callableName = "reviewDepositRequest",
+            payload = mapOf("requestId" to requestId, "action" to action, "adminNote" to adminNote),
+            mapSuccess = { Unit },
+            fallback = { adminFallback.reviewDepositRequest(requestId, action, adminNote) }
         )
 
     suspend fun reviewWithdrawalRequest(requestId: String, action: String, adminNote: String = ""): Result<Unit> =
-        runCallableUnit(
-            "reviewWithdrawalRequest",
-            mapOf("requestId" to requestId, "action" to action, "adminNote" to adminNote)
+        callWithFallback(
+            callableName = "reviewWithdrawalRequest",
+            payload = mapOf("requestId" to requestId, "action" to action, "adminNote" to adminNote),
+            mapSuccess = { Unit },
+            fallback = { adminFallback.reviewWithdrawalRequest(requestId, action, adminNote) }
         )
 
     suspend fun updateWalletConfig(
@@ -387,9 +305,9 @@ class FunctionsRepository(
         minWithdraw: Double,
         maxWithdraw: Double,
         providerNumbers: Map<String, String>
-    ): Result<Unit> = runCallableUnit(
-        "updateWalletConfig",
-        mapOf(
+    ): Result<Unit> = callWithFallback(
+        callableName = "updateWalletConfig",
+        payload = mapOf(
             "walletEnabled" to walletEnabled,
             "autoVerifyEnabled" to autoVerifyEnabled,
             "minDeposit" to minDeposit,
@@ -398,7 +316,14 @@ class FunctionsRepository(
             "minWithdraw" to minWithdraw,
             "maxWithdraw" to maxWithdraw,
             "providerNumbers" to providerNumbers
-        )
+        ),
+        mapSuccess = { Unit },
+        fallback = {
+            adminFallback.updateWalletConfig(
+                walletEnabled, autoVerifyEnabled, minDeposit, maxDeposit,
+                defaultDepositAmount, minWithdraw, maxWithdraw, providerNumbers
+            )
+        }
     )
 
     suspend fun addAutoPaymentRecord(
@@ -406,115 +331,286 @@ class FunctionsRepository(
         trxId: String,
         amount: Double,
         senderNumber: String = ""
-    ): Result<Unit> = runCallableUnit(
-        "addAutoPaymentRecord",
-        mapOf(
+    ): Result<Unit> = callWithFallback(
+        callableName = "addAutoPaymentRecord",
+        payload = mapOf(
             "provider" to provider.trim().lowercase(),
             "trxId" to trxId.trim().uppercase(),
             "amount" to amount,
             "senderNumber" to senderNumber.trim()
-        )
+        ),
+        mapSuccess = { Unit },
+        fallback = { adminFallback.addAutoPaymentRecord(provider, trxId, amount, senderNumber) }
     )
 
     suspend fun addAdminByEmail(email: String, role: String = "admin", active: Boolean = true): Result<String> {
-        return try {
-            val result = functions
-                .getHttpsCallable("addAdminByEmail")
-                .call(mapOf("email" to email.trim().lowercase(), "role" to role, "active" to active))
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(map["email"] as? String ?: email.trim())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        return callWithFallback(
+            callableName = "addAdminByEmail",
+            payload = mapOf("email" to email.trim().lowercase(), "role" to role, "active" to active),
+            mapSuccess = { map -> map["email"] as? String ?: email.trim() },
+            fallback = { adminFallback.grantOrRevokeAdmin(email, role, active) }
+        )
     }
 
     suspend fun configureFirebaseBackup(connected: Boolean, schedule: String = "daily"): Result<Unit> =
-        runCallableUnit("configureFirebaseBackup", mapOf("connected" to connected, "schedule" to schedule))
+        callWithFallback(
+            callableName = "configureFirebaseBackup",
+            payload = mapOf("connected" to connected, "schedule" to schedule),
+            mapSuccess = { Unit },
+            fallback = { adminFallback.configureFirebaseBackup(connected, schedule) }
+        )
 
-    suspend fun runFirebaseBackupSync(): Result<String> {
-        return try {
-            val result = functions.getHttpsCallable("runFirebaseBackupSync").call(emptyMap<String, Any>()).await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(map["backupId"] as? String ?: "synced")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun runFirebaseBackupSync(): Result<String> =
+        callWithFallback(
+            callableName = "runFirebaseBackupSync",
+            payload = emptyMap(),
+            mapSuccess = { map -> map["backupId"] as? String ?: "synced" },
+            fallback = { adminFallback.runFirebaseBackupSync() }
+        )
 
-    suspend fun uploadPublicBannerImage(base64Image: String, name: String = "banner"): Result<String> {
-        return try {
-            val result = functions
-                .getHttpsCallable("uploadPublicBannerImage")
-                .call(mapOf("base64Image" to base64Image, "name" to name))
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(map["url"] as? String ?: error("ImgBB did not return a URL"))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun uploadPublicBannerImage(base64Image: String, name: String = "banner"): Result<String> =
+        callWithFallback(
+            callableName = "uploadPublicBannerImage",
+            payload = mapOf("base64Image" to base64Image, "name" to name),
+            mapSuccess = { map -> map["url"] as? String ?: error("ImgBB did not return a URL") },
+            fallback = { quizAiFallback.uploadPublicBannerImage(base64Image, name) }
+        )
 
-    suspend fun uploadUserAvatarImageBB(base64Image: String): Result<String> {
-        return try {
-            val result = functions
-                .getHttpsCallable("uploadUserAvatarImageBB")
-                .call(mapOf("base64Image" to base64Image))
-                .await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(map["url"] as? String ?: error("ImgBB did not return an avatar URL"))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun uploadUserAvatarImageBB(base64Image: String): Result<String> =
+        callWithFallback(
+            callableName = "uploadUserAvatarImageBB",
+            payload = mapOf("base64Image" to base64Image),
+            mapSuccess = { map -> map["url"] as? String ?: error("ImgBB did not return an avatar URL") },
+            fallback = { quizAiFallback.uploadUserAvatarImageBB(base64Image) }
+        )
 
     suspend fun testGeminiConnection(apiKey: String? = null, modelName: String = "gemini-2.5-flash"): Result<String> {
-        return try {
-            val payload = hashMapOf<String, Any>("modelName" to modelName)
-            if (!apiKey.isNullOrBlank()) payload["apiKey"] = apiKey.trim()
-            val result = functions.getHttpsCallable("testGeminiConnection").call(payload).await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(map["status"] as? String ?: "connected")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        val payload = hashMapOf<String, Any>("modelName" to modelName)
+        if (!apiKey.isNullOrBlank()) payload["apiKey"] = apiKey.trim()
+        return callWithFallback(
+            callableName = "testGeminiConnection",
+            payload = payload,
+            mapSuccess = { map ->
+                if (!apiKey.isNullOrBlank()) SecureApiKeyStore.saveKey(context, "gemini", apiKey.trim())
+                map["status"] as? String ?: "connected"
+            },
+            fallback = { quizAiFallback.testGeminiConnection(apiKey, modelName) }
+        )
     }
 
     suspend fun testImageBBConnection(apiKey: String? = null): Result<String> {
-        return try {
-            val payload = hashMapOf<String, Any>()
-            if (!apiKey.isNullOrBlank()) payload["apiKey"] = apiKey.trim()
-            val result = functions.getHttpsCallable("testImageBBConnection").call(payload).await()
-            val map = result.getData() as? Map<*, *> ?: emptyMap<Any, Any>()
-            Result.success(map["status"] as? String ?: "connected")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        val payload = hashMapOf<String, Any>()
+        if (!apiKey.isNullOrBlank()) payload["apiKey"] = apiKey.trim()
+        return callWithFallback(
+            callableName = "testImageBBConnection",
+            payload = payload,
+            mapSuccess = { map ->
+                if (!apiKey.isNullOrBlank()) SecureApiKeyStore.saveKey(context, "imagebb", apiKey.trim())
+                map["status"] as? String ?: "connected"
+            },
+            fallback = { quizAiFallback.testImageBBConnection(apiKey) }
+        )
     }
 
     suspend fun removeIntegrationSecret(provider: String): Result<Unit> =
-        runCallableUnit("removeIntegrationSecret", mapOf("provider" to provider))
+        callWithFallback(
+            callableName = "removeIntegrationSecret",
+            payload = mapOf("provider" to provider),
+            mapSuccess = {
+                SecureApiKeyStore.removeKey(context, provider)
+                Unit
+            },
+            fallback = { quizAiFallback.removeIntegrationSecret(provider) }
+        )
 
-    private suspend fun runCallableUnit(name: String, payload: Map<String, Any>): Result<Unit> {
-        return try {
-            functions.getHttpsCallable(name).call(payload).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+    suspend fun adminGenerateAndSolveQuiz(
+        topic: String,
+        subjectTitle: String = "",
+        difficulty: String = "medium",
+        language: String = "bilingual",
+        questionCount: Int = 5,
+        accessType: String = "free",
+        priceBdt: Double = 0.0,
+        rewardBdt: Double = 0.0,
+        publishNow: Boolean = true
+    ): Result<AdminGeneratedQuizResult> {
+        val payload = hashMapOf<String, Any>(
+            "topic" to topic.trim(),
+            "subjectTitle" to subjectTitle.trim(),
+            "difficulty" to difficulty.trim().lowercase(),
+            "language" to language.trim().lowercase(),
+            "questionCount" to questionCount.coerceIn(2, 15),
+            "accessType" to accessType,
+            "priceBdt" to priceBdt,
+            "rewardBdt" to rewardBdt,
+            "publishNow" to publishNow
+        )
+        return callWithFallback(
+            callableName = "adminGenerateAndSolveQuiz",
+            payload = payload,
+            mapSuccess = { map ->
+                val rawQuestions = map["solvedQuestions"] as? List<*> ?: emptyList<Any>()
+                val solved = rawQuestions.mapNotNull { row ->
+                    val item = row as? Map<*, *> ?: return@mapNotNull null
+                    AdminSolvedQuestionItem(
+                        number = (item["number"] as? Number)?.toInt() ?: 0,
+                        id = item["id"] as? String ?: "",
+                        questionTextEn = item["questionTextEn"] as? String ?: "",
+                        questionTextBn = item["questionTextBn"] as? String ?: "",
+                        optionAEn = item["optionAEn"] as? String ?: "",
+                        optionBEn = item["optionBEn"] as? String ?: "",
+                        optionCEn = item["optionCEn"] as? String ?: "",
+                        optionDEn = item["optionDEn"] as? String ?: "",
+                        correctOption = item["correctOption"] as? String ?: "",
+                        explanationEn = item["explanationEn"] as? String ?: "",
+                        explanationBn = item["explanationBn"] as? String ?: ""
+                    )
+                }
+                AdminGeneratedQuizResult(
+                    sheetId = map["sheetId"] as? String ?: "",
+                    sheetCode = map["sheetCode"] as? String ?: "",
+                    subjectId = map["subjectId"] as? String ?: "",
+                    bankId = map["bankId"] as? String ?: "",
+                    title = map["title"] as? String ?: topic.trim(),
+                    status = map["status"] as? String ?: if (publishNow) "published" else "draft",
+                    questionCount = (map["questionCount"] as? Number)?.toInt() ?: solved.size,
+                    solvedQuestions = solved
+                )
+            },
+            fallback = {
+                quizAiFallback.adminGenerateAndSolveQuiz(
+                    topic, subjectTitle, difficulty, language, questionCount,
+                    accessType, priceBdt, rewardBdt, publishNow
+                )
+            }
+        )
     }
+
+    suspend fun adminSolveQuestionWithGemini(
+        questionText: String,
+        optionA: String = "",
+        optionB: String = "",
+        optionC: String = "",
+        optionD: String = ""
+    ): Result<AdminSolvedSingleQuestion> {
+        val payload = hashMapOf<String, Any>(
+            "questionText" to questionText.trim(),
+            "optionA" to optionA.trim(),
+            "optionB" to optionB.trim(),
+            "optionC" to optionC.trim(),
+            "optionD" to optionD.trim()
+        )
+        return callWithFallback(
+            callableName = "adminSolveQuestionWithGemini",
+            payload = payload,
+            mapSuccess = { map ->
+                AdminSolvedSingleQuestion(
+                    correctOption = map["correctOption"] as? String ?: "N/A",
+                    answerText = map["answerText"] as? String ?: "",
+                    explanationEn = map["explanationEn"] as? String ?: "",
+                    explanationBn = map["explanationBn"] as? String ?: ""
+                )
+            },
+            fallback = {
+                quizAiFallback.adminSolveQuestionWithGemini(questionText, optionA, optionB, optionC, optionD)
+            }
+        )
+    }
+
+    suspend fun syncMyAdminClaims(): Result<Boolean> =
+        callWithFallback(
+            callableName = "syncMyAdminClaims",
+            payload = emptyMap(),
+            mapSuccess = { map -> map["isAdminPanelRole"] as? Boolean ?: (map["isAdmin"] as? Boolean ?: false) },
+            fallback = { adminFallback.syncMyAdminClaims() }
+        )
+
+    suspend fun addAdminByUid(targetUid: String, role: String = "admin", active: Boolean = true): Result<String> =
+        callWithFallback(
+            callableName = "addAdminByUid",
+            payload = mapOf("targetUid" to targetUid.trim(), "role" to role, "active" to active),
+            mapSuccess = { map -> (map["email"] as? String)?.takeIf { it.isNotBlank() } ?: targetUid.trim() },
+            fallback = { adminFallback.grantOrRevokeAdmin(targetUid, role, active) }
+        )
+
+    suspend fun adminListUsers(): Result<List<AdminManagedUser>> =
+        callWithFallback(
+            callableName = "adminListUsers",
+            payload = emptyMap(),
+            mapSuccess = { map ->
+                val rawUsers = map["users"] as? List<*> ?: emptyList<Any>()
+                rawUsers.mapNotNull { row ->
+                    val item = row as? Map<*, *> ?: return@mapNotNull null
+                    AdminManagedUser(
+                        uid = item["uid"] as? String ?: "",
+                        email = item["email"] as? String ?: "",
+                        displayName = item["displayName"] as? String ?: "Student",
+                        photoUrl = item["photoUrl"] as? String ?: "",
+                        role = item["role"] as? String ?: "user",
+                        status = item["status"] as? String ?: "active",
+                        emailVerified = item["emailVerified"] as? Boolean ?: false,
+                        disabled = item["disabled"] as? Boolean ?: false,
+                        createdAtMs = (item["createdAtMs"] as? Number)?.toLong() ?: 0L
+                    )
+                }
+            },
+            fallback = { adminFallback.adminListUsers() }
+        )
+
+    suspend fun adminSetUserStatus(targetUid: String, banned: Boolean): Result<String> =
+        callWithFallback(
+            callableName = "adminSetUserStatus",
+            payload = mapOf("targetUid" to targetUid.trim(), "banned" to banned),
+            mapSuccess = { map -> map["status"] as? String ?: if (banned) "suspended" else "active" },
+            fallback = { adminFallback.adminSetUserStatus(targetUid, banned) }
+        )
+
+    suspend fun adminDeleteUser(targetUid: String): Result<Unit> =
+        callWithFallback(
+            callableName = "adminDeleteUser",
+            payload = mapOf("targetUid" to targetUid.trim()),
+            mapSuccess = { Unit },
+            fallback = { adminFallback.adminDeleteUser(targetUid) }
+        )
+
+    suspend fun adminUpdatePublicSettings(
+        walletEnabled: Boolean,
+        sliderEnabled: Boolean,
+        leaderboardEnabled: Boolean,
+        maintenanceMode: Boolean,
+        showWalletShortcut: Boolean
+    ): Result<Unit> = callWithFallback(
+        callableName = "adminUpdatePublicSettings",
+        payload = mapOf(
+            "walletEnabled" to walletEnabled,
+            "sliderEnabled" to sliderEnabled,
+            "leaderboardEnabled" to leaderboardEnabled,
+            "maintenanceMode" to maintenanceMode,
+            "showWalletShortcut" to showWalletShortcut
+        ),
+        mapSuccess = { Unit },
+        fallback = {
+            adminFallback.adminUpdatePublicSettings(
+                walletEnabled, sliderEnabled, leaderboardEnabled, maintenanceMode, showWalletShortcut
+            )
+        }
+    )
+
+    suspend fun publishInAppNotice(
+        titleEn: String,
+        titleBn: String,
+        bodyEn: String,
+        bodyBn: String
+    ): Result<Int> = callWithFallback(
+        callableName = "publishInAppNotice",
+        payload = mapOf(
+            "titleEn" to titleEn.trim(),
+            "titleBn" to titleBn.trim().ifBlank { titleEn.trim() },
+            "bodyEn" to bodyEn.trim(),
+            "bodyBn" to bodyBn.trim().ifBlank { bodyEn.trim() },
+            "category" to "announcements"
+        ),
+        mapSuccess = { map -> (map["deliveredUsers"] as? Number)?.toInt() ?: 0 },
+        fallback = { adminFallback.publishInAppNotice(titleEn, titleBn, bodyEn, bodyBn) }
+    )
 }

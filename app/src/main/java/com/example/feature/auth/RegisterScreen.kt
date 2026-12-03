@@ -49,8 +49,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -64,13 +66,16 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.common.dismissFocusAndTextToolbar
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.strings
 import com.example.core.theme.AcademicDisplayFont
+import com.example.data.model.BannerItem
 
 @Composable
 fun RegisterScreen(
     uiState: AuthUiState,
+    authBanners: List<BannerItem> = emptyList(),
     onBack: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onNameChanged: (String) -> Unit,
@@ -89,11 +94,15 @@ fun RegisterScreen(
 ) {
     val s = strings()
     val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
     val scrollState = rememberScrollState()
     var legalDialogTitle by remember { mutableStateOf<String?>(null) }
     var legalDialogBody by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(onBack = onBack)
+    BackHandler {
+        dismissFocusAndTextToolbar(focusManager, textToolbar)
+        onBack()
+    }
 
     if (legalDialogTitle != null) {
         AlertDialog(
@@ -115,6 +124,22 @@ fun RegisterScreen(
             .testTag("register_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        // Upper gradient backdrop behind curved top bar & AuthHeroSlider
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(270.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            AuthPalette.DeepNavy,
+                            AuthPalette.MidnightPurple,
+                            AuthPalette.RoyalViolet,
+                            AuthPalette.ElectricBlue
+                        )
+                    )
+                )
+        )
         Column(
             modifier = Modifier
                 .widthIn(max = 540.dp)
@@ -123,16 +148,25 @@ fun RegisterScreen(
                 .imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Curved Purple Gradient Header + Overlapping Graduate Badge
-            Box(modifier = Modifier.fillMaxWidth()) {
-                RegisterHeroHeader()
-
-                // Floating Top Bar: Circular White Back Button + Language Selector Pill
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                AuthPalette.DeepNavy,
+                                AuthPalette.MidnightPurple,
+                                AuthPalette.RoyalViolet,
+                                AuthPalette.ElectricBlue
+                            )
+                        )
+                    )
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -161,16 +195,31 @@ fun RegisterScreen(
                         testTag = "register_language_toggle"
                     )
                 }
+
+                Spacer(Modifier.height(6.dp))
+
+                AuthHeroSlider(
+                    banners = authBanners,
+                    compact = true,
+                    modifier = Modifier.testTag("auth_hero_slider")
+                )
+
+                Spacer(Modifier.height(4.dp))
             }
 
-            // Form Content on White Canvas
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            // Rounded White Form Container + Bottom Wave Decoration
+            Surface(
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = AuthPalette.SheetWhite,
+                modifier = Modifier.fillMaxWidth()
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                 // "Create Account" Two-Tone Heading
                 Text(
                     text = buildAnnotatedString {
@@ -289,7 +338,7 @@ fun RegisterScreen(
                     ),
                     keyboardActions = KeyboardActions(
                         onDone = {
-                            focusManager.clearFocus()
+                            dismissFocusAndTextToolbar(focusManager, textToolbar)
                             onRegisterClick()
                         }
                     ),
@@ -303,7 +352,7 @@ fun RegisterScreen(
                     isLoading = uiState.activeProvider == ActiveAuthProvider.EMAIL_REGISTER,
                     enabled = !uiState.isSubmitting,
                     onClick = {
-                        focusManager.clearFocus()
+                        dismissFocusAndTextToolbar(focusManager, textToolbar)
                         onRegisterClick()
                     },
                     modifier = Modifier.testTag("register_submit_button")
@@ -324,7 +373,10 @@ fun RegisterScreen(
                         brand = SocialBrand.GOOGLE,
                         isLoading = uiState.activeProvider == ActiveAuthProvider.GOOGLE,
                         enabled = !uiState.isSubmitting,
-                        onClick = onGoogleClick,
+                        onClick = {
+                            dismissFocusAndTextToolbar(focusManager, textToolbar)
+                            onGoogleClick()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("register_google_button")
@@ -334,7 +386,10 @@ fun RegisterScreen(
                         brand = SocialBrand.FACEBOOK,
                         isLoading = uiState.activeProvider == ActiveAuthProvider.FACEBOOK,
                         enabled = !uiState.isSubmitting,
-                        onClick = onFacebookClick,
+                        onClick = {
+                            dismissFocusAndTextToolbar(focusManager, textToolbar)
+                            onFacebookClick()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("register_facebook_button")
@@ -344,7 +399,10 @@ fun RegisterScreen(
                         brand = SocialBrand.GITHUB,
                         isLoading = uiState.activeProvider == ActiveAuthProvider.GITHUB,
                         enabled = !uiState.isSubmitting,
-                        onClick = onGithubClick,
+                        onClick = {
+                            dismissFocusAndTextToolbar(focusManager, textToolbar)
+                            onGithubClick()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("register_github_button")
@@ -446,11 +504,15 @@ fun RegisterScreen(
                             .clickable(
                                 enabled = !uiState.isSubmitting,
                                 role = Role.Button,
-                                onClick = onNavigateToLogin
+                                onClick = {
+                                    dismissFocusAndTextToolbar(focusManager, textToolbar)
+                                    onNavigateToLogin()
+                                }
                             )
                             .padding(horizontal = 4.dp, vertical = 6.dp)
                             .testTag("register_login_link")
                     )
+                }
                 }
             }
 

@@ -35,8 +35,11 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
+        @Suppress("DEPRECATION")
         super.onNewToken(token)
+        OnlineQuizInstanceIdRegistrar.cacheToken(applicationContext, token)
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
         serviceScope.launch {
             registerFcmToken(applicationContext, uid, token, "en")
@@ -108,6 +111,7 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
          * initialization never reads a stale `auto_init = true` preference on devices/emulators
          * where push has not been opted into or Play Services returned TOO_MANY_REGISTRATIONS.
          */
+        @Suppress("ApplySharedPref")
         fun ensureAutoInitDisabledOnStartup(context: Context) {
             val appPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val optedIn = appPrefs.getBoolean(KEY_USER_OPT_IN, false)
@@ -120,7 +124,7 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
                 context.getSharedPreferences(FCM_SDK_PREFS, Context.MODE_PRIVATE)
                     .edit()
                     .putBoolean(KEY_FCM_SDK_AUTO_INIT, false)
-                    .apply()
+                    .commit()
             }
         }
 
@@ -158,10 +162,22 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
             }
 
             withContext(Dispatchers.IO) {
+                val cached = OnlineQuizInstanceIdRegistrar.getCachedToken(context)
+                if (!cached.isNullOrBlank()) {
+                    prefs.edit()
+                        .remove(KEY_HARD_FAILURE_AT)
+                        .putBoolean(KEY_USER_OPT_IN, true)
+                        .apply()
+                    registerFcmToken(context, userId, cached, language)
+                    return@withContext
+                }
+
                 try {
                     val messaging = FirebaseMessaging.getInstance()
                     messaging.isAutoInitEnabled = true
+                    @Suppress("DEPRECATION")
                     val token = messaging.token.await()
+                    OnlineQuizInstanceIdRegistrar.cacheToken(context, token)
                     prefs.edit()
                         .remove(KEY_HARD_FAILURE_AT)
                         .putBoolean(KEY_USER_OPT_IN, true)

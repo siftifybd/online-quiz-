@@ -176,6 +176,7 @@ fun ActivityScreen(
 @Composable
 fun NotificationsScreen(
     notificationsState: UiState<List<NotificationItem>>,
+    onBack: (() -> Unit)? = null,
     onMarkRead: (String) -> Unit,
     onMarkAllRead: (List<String>) -> Unit,
     onArchiveNotification: (String) -> Unit = {},
@@ -244,6 +245,11 @@ fun NotificationsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("notifications_back_btn")) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = s.backButtonDesc)
+                        }
+                    }
                     Text(s.notificationsTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     StatusBadge(
                         label = if (pushGranted && osEnabled) "ON" else "OFF",

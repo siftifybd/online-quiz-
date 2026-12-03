@@ -443,11 +443,14 @@ fun QuizDetailScreen(
     packUnlocks: List<PackUnlockItem> = emptyList(),
     publicConfig: AppPublicConfig? = null,
     learningPointsAccount: LearningPointsAccount? = null,
+    walletBalance: Double = 0.0,
+    walletEnabled: Boolean = true,
     isBusy: Boolean,
     onBack: () -> Unit,
     onStartQuiz: () -> Unit,
     onRedeemCoupon: (String) -> Unit = {},
-    onUnlockWithPoints: (String) -> Unit = {}
+    onUnlockWithPoints: (String) -> Unit = {},
+    onUnlockWithWallet: (String) -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
@@ -554,6 +557,13 @@ fun QuizDetailScreen(
                         else MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
+                if (sheet.rewardBdt > 0.0) {
+                    StatusBadge(
+                        label = "${s.rewardPrizeLabel} ${formatBdtPrice(sheet.rewardBdt, lang)}",
+                        containerColor = QuizSemanticColors.Correct.copy(alpha = 0.16f),
+                        contentColor = QuizSemanticColors.Correct
+                    )
+                }
             }
 
             Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -631,13 +641,35 @@ fun QuizDetailScreen(
                         }
 
                         if (sheet.accessType == "paid_pack") {
-                            OutlinedButton(
-                                onClick = { showGatewayDialog = true },
-                                modifier = Modifier.fillMaxWidth().testTag("payment_gateway_info_btn")
-                            ) {
-                                Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("bKash / Nagad / SSLCommerz / Play Billing")
+                            if (walletEnabled && sheet.priceBdt > 0.0) {
+                                val hasEnough = walletBalance >= sheet.priceBdt
+                                Button(
+                                    onClick = { onUnlockWithWallet(sheet.id) },
+                                    enabled = !isBusy && hasEnough,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pay_with_wallet_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("${s.payWithWalletBtn} (${formatBdtPrice(sheet.priceBdt, lang)})")
+                                }
+                                Text(
+                                    text = if (hasEnough) {
+                                        "${s.yourWalletBalance}: ${formatBdtPrice(walletBalance, lang)}"
+                                    } else {
+                                        "${s.insufficientWalletBalance} (${formatBdtPrice(walletBalance, lang)})"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (hasEnough) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                                )
+                            } else {
+                                OutlinedButton(
+                                    onClick = { showGatewayDialog = true },
+                                    modifier = Modifier.fillMaxWidth().testTag("payment_gateway_info_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("bKash / Nagad / SSLCommerz / Play Billing")
+                                }
                             }
                         }
                     }

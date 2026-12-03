@@ -91,22 +91,36 @@ object RealtimeDatabaseManager {
     fun highScoresRef(categoryId: String, db: FirebaseDatabase = initializeDatabase()): DatabaseReference =
         db.getReference("highScores").child(categoryId)
 
+    const val BOOTSTRAP_SUPER_ADMIN_UID = "LLRnT87ftxSbKIFCp5iVUuFCwSr1"
+
+    fun isBootstrapAdminUid(uid: String?): Boolean = uid?.trim() == BOOTSTRAP_SUPER_ADMIN_UID
+
+    fun isAdminSnapshot(snapshot: DataSnapshot): Boolean {
+        if (!snapshot.exists()) return false
+        val raw = snapshot.value
+        if (raw is Boolean) return raw
+        val active = snapshot.child("active").getValue(Boolean::class.java)
+        val role = snapshot.child("role").getValue(String::class.java).orEmpty()
+        return active == true && role in setOf("admin", "super_admin", "quiz_editor")
+    }
+
     fun observeIsAdmin(uid: String, db: FirebaseDatabase = initializeDatabase()): Flow<Boolean> = callbackFlow {
         if (uid.isBlank()) {
             trySend(false)
             awaitClose { }
             return@callbackFlow
         }
+        if (isBootstrapAdminUid(uid)) {
+            trySend(true)
+        }
         val ref = adminsRef(db).child(uid)
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                val active = snapshot.child("active").getValue(Boolean::class.java)
-                val role = snapshot.child("role").getValue(String::class.java).orEmpty()
-                trySend(active == true && role in setOf("admin", "super_admin", "quiz_editor"))
+                trySend(isBootstrapAdminUid(uid) || isAdminSnapshot(snapshot))
             }
 
             override fun onCancelled(error: DatabaseError) {
-                trySend(false)
+                trySend(isBootstrapAdminUid(uid))
             }
         }
         ref.addValueEventListener(listener)

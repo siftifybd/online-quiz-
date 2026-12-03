@@ -105,6 +105,15 @@ fun ProfileScreen(
     userProfileState: UiState<UserProfile?>,
     resultsState: UiState<List<QuizResult>>,
     publicConfig: AppPublicConfig?,
+    isAdmin: Boolean = false,
+    exportedDataSummary: String? = null,
+    onDismissExportSummary: () -> Unit = {},
+    onSendPasswordReset: (email: String) -> Unit = { email ->
+        try {
+            FirebaseAuth.getInstance().sendPasswordResetEmail(email)
+        } catch (_: Exception) {
+        }
+    },
     onUpdateProfile: (name: String, phone: String?) -> Unit,
     onUploadAvatar: (Context, Uri) -> Unit = { _, _ -> },
     onOpenSettings: () -> Unit,
@@ -112,6 +121,7 @@ fun ProfileScreen(
     onOpenActivity: () -> Unit,
     onOpenWallet: () -> Unit,
     onOpenLeaderboard: () -> Unit = {},
+    onOpenAdminPortal: () -> Unit = {},
     onExportData: () -> Unit,
     onRequestDeleteAccount: () -> Unit,
     onSignOut: () -> Unit
@@ -132,6 +142,7 @@ fun ProfileScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showPasswordResetSentDialog by remember { mutableStateOf(false) }
 
     val connectedProviders = remember(profile) {
         val fromAuth = try {
@@ -140,6 +151,7 @@ fun ProfileScreen(
                     when (info.providerId) {
                         "google.com" -> "Google"
                         "facebook.com" -> "Facebook"
+                        "github.com" -> "GitHub"
                         "password" -> "Email"
                         else -> null
                     }
@@ -228,6 +240,40 @@ fun ProfileScreen(
         )
     }
 
+    if (showPasswordResetSentDialog) {
+        AlertDialog(
+            onDismissRequest = { showPasswordResetSentDialog = false },
+            title = { Text(s.changePasswordBtn) },
+            text = { Text(s.changePasswordSentMsg) },
+            confirmButton = {
+                TextButton(onClick = { showPasswordResetSentDialog = false }) { Text(s.confirm) }
+            }
+        )
+    }
+
+    if (exportedDataSummary != null) {
+        AlertDialog(
+            onDismissRequest = onDismissExportSummary,
+            title = { Text(s.exportDataBtn) },
+            text = { Text(exportedDataSummary) },
+            confirmButton = {
+                Button(onClick = {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, exportedDataSummary)
+                    }
+                    try {
+                        context.startActivity(Intent.createChooser(shareIntent, s.exportDataBtn))
+                    } catch (_: Exception) {
+                    }
+                }) { Text(s.shareExportBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissExportSummary) { Text(s.confirm) }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -236,7 +282,18 @@ fun ProfileScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(s.profileTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(s.profileTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                StatusBadge(
+                    label = s.v2BadgeLabel,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
         }
 
         item {
@@ -266,7 +323,7 @@ fun ProfileScreen(
                                 if (!photo.isNullOrBlank()) {
                                     AsyncImage(
                                         model = photo,
-                                        contentDescription = profile?.effectiveName,
+                                        contentDescription = profile.effectiveName,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize().clip(CircleShape)
                                     )
@@ -344,9 +401,21 @@ fun ProfileScreen(
                     if (publicConfig?.rewardsEnabled == true || publicConfig?.learningPointsEnabled == true || publicConfig?.showWalletShortcut == true) {
                         ProfileMenuRow(
                             Icons.Rounded.AccountBalanceWallet,
-                            if (publicConfig?.learningPointsEnabled == true) s.learningPointsTitle else s.walletTitle,
+                            if (publicConfig.learningPointsEnabled) s.learningPointsTitle else s.walletTitle,
                             onClick = onOpenWallet,
                             testTag = "profile_wallet_row"
+                        )
+                    }
+                    val resetEmail = profile?.email?.takeIf { it.isNotBlank() }
+                    if (resetEmail != null) {
+                        ProfileMenuRow(
+                            Icons.Rounded.LockReset,
+                            s.changePasswordBtn,
+                            onClick = {
+                                onSendPasswordReset(resetEmail)
+                                showPasswordResetSentDialog = true
+                            },
+                            testTag = "profile_password_reset_row"
                         )
                     }
                     ProfileMenuRow(Icons.Rounded.Download, s.exportDataBtn, onClick = onExportData, testTag = "profile_export_row")
@@ -364,6 +433,21 @@ fun ProfileScreen(
                 Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(s.signOutBtn)
+            }
+        }
+
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "${s.appName} ${s.v2BadgeLabel} (${BuildConfig.VERSION_NAME})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

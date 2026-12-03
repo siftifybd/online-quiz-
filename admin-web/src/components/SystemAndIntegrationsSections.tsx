@@ -180,6 +180,74 @@ export function IntegrationsSection({ p }: { p: AdminSharedProps }) {
       </div>
 
       <div className="card">
+        <div className="row-actions" style={{ justifyContent: "space-between" }}>
+          <h3>Firebase Backup Sync (Firestore Snapshot + RTDB)</h3>
+          <span className={`pill ${p.publicConfig?.backupConnected ? "ok" : "warn"}`}>
+            {p.publicConfig?.backupConnected ? "connected" : "disconnected"}
+          </span>
+        </div>
+        <p className="metric-label">
+          Connect or disconnect scheduled backup snapshots and trigger an immediate system backup of users, quizzes, questions, and wallet balances.
+        </p>
+        <div className="row-actions" style={{ flexWrap: "wrap", marginBottom: 12 }}>
+          <button
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const fn = httpsCallable(functions, "configureFirebaseBackup");
+                await fn({ connected: !p.publicConfig?.backupConnected, schedule: "daily" });
+                p.notify(!p.publicConfig?.backupConnected ? "Firebase Backup connected" : "Firebase Backup disconnected");
+                await p.refreshData();
+              } catch (err: any) {
+                p.notify(err?.message || "Backup configuration failed");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {p.publicConfig?.backupConnected ? "Disconnect Backup" : "Connect Firebase Backup"}
+          </button>
+          <button
+            className="btn"
+            disabled={busy || !p.publicConfig?.backupConnected}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const fn = httpsCallable(functions, "runFirebaseBackupSync");
+                const res: any = await fn({});
+                p.notify(`Backup synced (${res.data?.backupId || "OK"})`);
+                await p.refreshData();
+              } catch (err: any) {
+                p.notify(err?.message || "Backup sync failed");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Sync Backup Now
+          </button>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Backup ID</th><th>Users / Quizzes</th><th>Wallet Total</th><th>By</th></tr></thead>
+            <tbody>
+              {p.systemBackups.slice(0, 6).map((bk) => (
+                <tr key={bk.id}>
+                  <td className="mono">{bk.id}</td>
+                  <td>{bk.usersCount} / {bk.quizSheetsCount}</td>
+                  <td>৳{bk.totalWalletBalanceBdt ?? 0}</td>
+                  <td>{bk.triggeredBy}</td>
+                </tr>
+              ))}
+              {p.systemBackups.length === 0 && <tr><td colSpan={4} className="metric-label">No backups recorded yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card">
         <h3>FCM Push, Email & SMS Boundaries</h3>
         <div className="row-actions" style={{ marginBottom: 8 }}>
           <span className="pill ok">FCM Admin SDK Ready</span>

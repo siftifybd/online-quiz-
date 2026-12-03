@@ -5,15 +5,15 @@
 
     "admins": {
       "$uid": {
-        ".read": "auth != null && (auth.uid === $uid || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || root.child('admins').child(auth.uid).child('active').val() === true)",
-        ".write": "auth != null && auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true",
-        ".validate": "newData.hasChildren(['role', 'email', 'active']) && newData.child('role').val().matches(/^(admin|super_admin|quiz_editor)$/) && newData.child('active').isBoolean()"
+        ".read": "auth != null && (auth.uid === $uid || auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)",
+        ".write": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true))",
+        ".validate": "newData.isBoolean() || (newData.hasChildren(['role', 'email', 'active']) && newData.child('role').val().matches(/^(admin|super_admin|quiz_editor)$/) && newData.child('active').isBoolean())"
       }
     },
 
     "wallet_mirrors": {
       "$uid": {
-        ".read": "auth != null && (auth.uid === $uid || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || root.child('admins').child(auth.uid).child('active').val() === true)",
+        ".read": "auth != null && (auth.uid === $uid || auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)",
         ".write": false
       }
     },
@@ -24,14 +24,14 @@
     },
 
     "backups": {
-      ".read": "auth != null && ((auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || root.child('admins').child(auth.uid).child('active').val() === true)",
+      ".read": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)",
       ".write": false
     },
 
     "users": {
       "$uid": {
-        ".read": "auth != null && (auth.uid === $uid || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || (root.child('admins').child(auth.uid).child('active').val() === true))",
-        ".write": "auth != null && ((auth.uid === $uid && (!data.exists() ? newData.child('status').val() === 'active' : newData.child('status').val() === data.child('status').val())) || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || (root.child('admins').child(auth.uid).child('active').val() === true && root.child('admins').child(auth.uid).child('role').val().matches(/^(admin|super_admin)$/)))",
+        ".read": "auth != null && (auth.uid === $uid || auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)",
+        ".write": "auth != null && ((auth.uid === $uid && (!data.exists() ? newData.child('status').val() === 'active' : newData.child('status').val() === data.child('status').val())) || auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || (root.child('admins').child(auth.uid).child('active').val() === true && root.child('admins').child(auth.uid).child('role').val().matches(/^(admin|super_admin)$/)))",
         ".validate": "newData.hasChildren(['uid', 'displayName', 'email', 'preferredLanguage', 'status']) && newData.child('uid').val() === $uid && newData.child('displayName').isString() && newData.child('displayName').val().length >= 1 && newData.child('displayName').val().length <= 80 && newData.child('preferredLanguage').val().matches(/^(en|bn)$/) && newData.child('status').val().matches(/^(active|suspended)$/) && (!newData.child('totalPoints').exists() || (newData.child('totalPoints').isNumber() && newData.child('totalPoints').val() >= 0))"
       }
     },
@@ -40,14 +40,14 @@
       ".read": "auth != null",
       ".indexOn": ["order", "archived"],
       "$categoryId": {
-        ".write": "auth != null && ((auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || (root.child('admins').child(auth.uid).child('active').val() === true && root.child('admins').child(auth.uid).child('role').val().matches(/^(admin|super_admin|quiz_editor)$/)))",
+        ".write": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || (root.child('admins').child(auth.uid).child('active').val() === true && root.child('admins').child(auth.uid).child('role').val().matches(/^(admin|super_admin|quiz_editor)$/)))",
         ".validate": "newData.hasChildren(['id', 'nameEn', 'nameBn', 'order', 'archived']) && newData.child('id').val() === $categoryId && newData.child('nameEn').isString() && newData.child('nameEn').val().length >= 1 && newData.child('nameBn').isString() && newData.child('order').isNumber() && newData.child('archived').isBoolean()"
       }
     },
 
     "questions": {
       ".read": "auth != null",
-      ".write": "auth != null && ((auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || (root.child('admins').child(auth.uid).child('active').val() === true && root.child('admins').child(auth.uid).child('role').val().matches(/^(admin|super_admin|quiz_editor)$/)))",
+      ".write": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || (root.child('admins').child(auth.uid).child('active').val() === true && root.child('admins').child(auth.uid).child('role').val().matches(/^(admin|super_admin|quiz_editor)$/)))",
       "$categoryId": {
         ".indexOn": ["difficulty", "status", "updatedAt"],
         "$questionId": {
@@ -61,7 +61,7 @@
       "$categoryId": {
         ".indexOn": ["score", "achievedAt"],
         "$uid": {
-          ".write": "auth != null && ((auth.uid === $uid && (!data.exists() || newData.child('score').val() >= data.child('score').val())) || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || (root.child('admins').child(auth.uid).child('active').val() === true && root.child('admins').child(auth.uid).child('role').val().matches(/^(admin|super_admin)$/)))",
+          ".write": "auth != null && ((auth.uid === $uid && (!data.exists() || newData.child('score').val() >= data.child('score').val())) || auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || (root.child('admins').child(auth.uid).child('active').val() === true && root.child('admins').child(auth.uid).child('role').val().matches(/^(admin|super_admin)$/)))",
           ".validate": "newData.hasChildren(['uid', 'displayName', 'categoryId', 'score', 'totalMarks', 'accuracy', 'achievedAt']) && newData.child('uid').val() === $uid && newData.child('categoryId').val() === $categoryId && newData.child('score').isNumber() && newData.child('totalMarks').isNumber() && newData.child('totalMarks').val() > 0 && newData.child('score').val() >= 0 && newData.child('score').val() <= newData.child('totalMarks').val() && newData.child('accuracy').isNumber() && newData.child('accuracy').val() >= 0 && newData.child('accuracy').val() <= 100 && newData.child('achievedAt').isNumber()"
         }
       }
@@ -69,9 +69,9 @@
 
     "userScores": {
       "$uid": {
-        ".read": "auth != null && (auth.uid === $uid || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || root.child('admins').child(auth.uid).child('active').val() === true)",
+        ".read": "auth != null && (auth.uid === $uid || auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)",
         "$categoryId": {
-          ".write": "auth != null && (auth.uid === $uid || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || root.child('admins').child(auth.uid).child('active').val() === true)",
+          ".write": "auth != null && (auth.uid === $uid || auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)",
           ".validate": "newData.hasChildren(['categoryId', 'bestScore', 'totalMarks', 'attempts', 'updatedAt']) && newData.child('categoryId').val() === $categoryId && newData.child('bestScore').isNumber() && newData.child('bestScore').val() >= 0 && newData.child('attempts').isNumber() && newData.child('attempts').val() >= 1"
         }
       }

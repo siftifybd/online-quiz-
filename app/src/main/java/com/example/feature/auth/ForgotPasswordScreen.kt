@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.common.dismissFocusAndTextToolbar
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.strings
 import com.example.core.theme.AcademicDisplayFont
@@ -60,8 +62,12 @@ fun ForgotPasswordScreen(
 ) {
     val s = strings()
     val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
 
-    BackHandler(onBack = onBack)
+    BackHandler {
+        dismissFocusAndTextToolbar(focusManager, textToolbar)
+        onBack()
+    }
 
     Box(
         modifier = Modifier
@@ -209,7 +215,7 @@ fun ForgotPasswordScreen(
                             ),
                             keyboardActions = KeyboardActions(
                                 onDone = {
-                                    focusManager.clearFocus()
+                                    dismissFocusAndTextToolbar(focusManager, textToolbar)
                                     onSubmitReset()
                                 }
                             ),
@@ -221,14 +227,17 @@ fun ForgotPasswordScreen(
                             isLoading = uiState.activeProvider == ActiveAuthProvider.PASSWORD_RESET,
                             enabled = !uiState.isSubmitting,
                             onClick = {
-                                focusManager.clearFocus()
+                                dismissFocusAndTextToolbar(focusManager, textToolbar)
                                 onSubmitReset()
                             },
                             modifier = Modifier.testTag("forgot_submit_button")
                         )
 
                         TextButton(
-                            onClick = onBack,
+                            onClick = {
+                                dismissFocusAndTextToolbar(focusManager, textToolbar)
+                                onBack()
+                            },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("forgot_return_login_button")

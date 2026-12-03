@@ -36,16 +36,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.view.View
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -288,4 +297,86 @@ fun QuizQrDialog(
             }
         }
     )
+}
+
+/**
+ * Dismisses any active floating text-selection ActionMode and clears input focus
+ * cleanly prior to navigation, tab switches, dialog transitions, or auth state changes.
+ */
+fun dismissFocusAndTextToolbar(
+    focusManager: FocusManager,
+    textToolbar: TextToolbar
+) {
+    runCatching {
+        if (textToolbar.status == TextToolbarStatus.Shown) {
+            textToolbar.hide()
+        }
+    }
+    runCatching {
+        focusManager.clearFocus(force = true)
+    }
+}
+
+private class GuardedTextToolbar(
+    private val delegate: TextToolbar,
+    private val hostView: View
+) : TextToolbar {
+    private var isHiding = false
+
+    override val status: TextToolbarStatus
+        get() = delegate.status
+
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?
+    ) {
+        if (!hostView.isAttachedToWindow || isHiding) return
+        runCatching {
+            delegate.showMenu(
+                rect = rect,
+                onCopyRequested = onCopyRequested,
+                onPasteRequested = onPasteRequested,
+                onCutRequested = onCutRequested,
+                onSelectAllRequested = onSelectAllRequested
+            )
+        }
+    }
+
+    override fun hide() {
+        if (isHiding || delegate.status != TextToolbarStatus.Shown) return
+        isHiding = true
+        try {
+            if (hostView.isAttachedToWindow) {
+                runCatching { delegate.hide() }
+            }
+        } finally {
+            isHiding = false
+        }
+    }
+}
+
+@Composable
+fun ProvideSafeTextToolbar(content: @Composable () -> Unit) {
+    val platformToolbar = LocalTextToolbar.current
+    val hostView = LocalView.current
+    val guardedToolbar = remember(platformToolbar, hostView) {
+        GuardedTextToolbar(delegate = platformToolbar, hostView = hostView)
+    }
+    DisposableEffect(hostView, guardedToolbar) {
+        val attachListener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                guardedToolbar.hide()
+            }
+        }
+        hostView.addOnAttachStateChangeListener(attachListener)
+        onDispose {
+            guardedToolbar.hide()
+            hostView.removeOnAttachStateChangeListener(attachListener)
+        }
+    }
+    CompositionLocalProvider(LocalTextToolbar provides guardedToolbar, content = content)
 }

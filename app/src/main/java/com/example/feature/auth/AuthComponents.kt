@@ -37,8 +37,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Visibility
@@ -612,7 +612,8 @@ fun AuthCompactSocialButton(
 @Composable
 fun AuthHeroSlider(
     banners: List<BannerItem>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
@@ -649,11 +650,11 @@ fun AuthHeroSlider(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = Color.White.copy(alpha = 0.12f),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(145.dp)
+                            .height(if (compact) 112.dp else 145.dp)
                     ) {
                         if (item.imageUrl.isNotBlank()) {
                             AsyncImage(
@@ -668,12 +669,12 @@ fun AuthHeroSlider(
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
                     Text(
                         text = title.ifBlank { "${s.brandOnline} ${s.brandQuiz}" },
                         fontFamily = AcademicDisplayFont,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 24.sp,
+                        fontSize = if (compact) 19.sp else 24.sp,
                         color = Color.White,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -683,9 +684,9 @@ fun AuthHeroSlider(
                         Text(
                             text = sub,
                             color = Color(0xFFE6E9FF),
-                            fontSize = 13.sp,
+                            fontSize = if (compact) 12.sp else 13.sp,
                             textAlign = TextAlign.Center,
-                            maxLines = 2,
+                            maxLines = if (compact) 1 else 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
                         )
@@ -693,112 +694,126 @@ fun AuthHeroSlider(
                 }
             } else {
                 when (page) {
-                    0 -> Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        LoginHeroIllustration()
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
-                                    append(s.brandOnline)
-                                    append(" ")
-                                }
-                                withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.ExtraBold)) {
-                                    append(s.brandQuiz)
-                                }
-                            },
-                            fontFamily = AcademicDisplayFont,
-                            fontSize = 31.sp,
-                            lineHeight = 36.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
-                                    append(s.mottoLearn)
-                                    append("  •  ")
-                                }
-                                withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.Bold)) {
-                                    append(s.mottoPractice)
-                                }
-                                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
-                                    append("  •  ")
-                                    append(s.mottoEarn)
-                                }
-                            },
-                            fontFamily = AcademicDisplayFont,
-                            fontSize = 14.5.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = s.loginHeroSubtitle,
-                            color = Color(0xFFE6E9FF),
-                            fontSize = 13.5.sp,
-                            lineHeight = 19.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
+                    0 -> if (compact) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            RegisterHeroHeader()
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            LoginHeroIllustration()
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
+                                        append(s.brandOnline)
+                                        append(" ")
+                                    }
+                                    withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.ExtraBold)) {
+                                        append(s.brandQuiz)
+                                    }
+                                },
+                                fontFamily = AcademicDisplayFont,
+                                fontSize = 31.sp,
+                                lineHeight = 36.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                        append(s.mottoLearn)
+                                        append("  •  ")
+                                    }
+                                    withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.Bold)) {
+                                        append(s.mottoPractice)
+                                    }
+                                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                        append("  •  ")
+                                        append(s.mottoEarn)
+                                    }
+                                },
+                                fontFamily = AcademicDisplayFont,
+                                fontSize = 14.5.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = s.loginHeroSubtitle,
+                                color = Color(0xFFE6E9FF),
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
                     }
                     1 -> Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = if (compact) 6.dp else 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp)
                     ) {
                         Surface(
                             shape = CircleShape,
                             color = AuthPalette.GoldAccent.copy(alpha = 0.22f),
-                            modifier = Modifier.size(72.dp)
+                            modifier = Modifier.size(if (compact) 54.dp else 72.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    imageVector = Icons.Rounded.EmojiEvents,
                                     contentDescription = null,
                                     tint = AuthPalette.GoldAccent,
-                                    modifier = Modifier.size(38.dp)
+                                    modifier = Modifier.size(if (compact) 30.dp else 38.dp)
                                 )
                             }
                         }
                         Text(
-                            text = s.aiAutoQuizTitle,
+                            text = "${s.featuredQuizzes} & ${s.leaderboardTitle}",
                             fontFamily = AcademicDisplayFont,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 25.sp,
+                            fontSize = if (compact) 20.sp else 25.sp,
                             color = Color.White,
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = s.aiAutoQuizSubtitle,
+                            text = s.topPerformersSubtitle,
                             color = Color(0xFFE6E9FF),
-                            fontSize = 13.5.sp,
-                            lineHeight = 19.sp,
+                            fontSize = if (compact) 12.5.sp else 13.5.sp,
+                            lineHeight = 18.sp,
                             textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 20.dp)
                         )
                     }
                     else -> Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = if (compact) 6.dp else 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp)
                     ) {
                         Surface(
                             shape = CircleShape,
                             color = Color(0xFF10B981).copy(alpha = 0.24f),
-                            modifier = Modifier.size(72.dp)
+                            modifier = Modifier.size(if (compact) 54.dp else 72.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.AccountBalanceWallet,
                                     contentDescription = null,
                                     tint = Color(0xFF6EE7B7),
-                                    modifier = Modifier.size(38.dp)
+                                    modifier = Modifier.size(if (compact) 30.dp else 38.dp)
                                 )
                             }
                         }
@@ -806,15 +821,15 @@ fun AuthHeroSlider(
                             text = "${s.navWallet} & ${s.playQuizEarnTitle}",
                             fontFamily = AcademicDisplayFont,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 25.sp,
+                            fontSize = if (compact) 20.sp else 25.sp,
                             color = Color.White,
                             textAlign = TextAlign.Center
                         )
                         Text(
                             text = "bKash • Nagad • Rocket • Upay  •  ${s.verifiedByFirebaseLabel}",
                             color = Color(0xFFE6E9FF),
-                            fontSize = 13.5.sp,
-                            lineHeight = 19.sp,
+                            fontSize = if (compact) 12.5.sp else 13.5.sp,
+                            lineHeight = 18.sp,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = 20.dp)
                         )
@@ -833,9 +848,10 @@ fun AuthHeroSlider(
                 val selected = pagerState.currentPage == idx
                 Box(
                     modifier = Modifier
-                        .size(if (selected) 8.dp else 6.dp)
-                        .clip(CircleShape)
-                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.40f))
+                        .width(if (selected) 20.dp else 7.dp)
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.42f))
                         .clickable {
                             scope.launch { pagerState.animateScrollToPage(idx) }
                         }

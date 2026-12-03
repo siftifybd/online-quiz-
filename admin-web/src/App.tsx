@@ -52,6 +52,7 @@ import {
   SecurityCenterSection,
   ThemeBuilderSection,
 } from "./components/SystemAndIntegrationsSections";
+import { WalletFinanceSection } from "./components/WalletFinanceSection";
 
 const STAFF_ROLES = new Set([
   "super_admin",
@@ -100,6 +101,11 @@ export default function App() {
   const [navConfigs, setNavConfigs] = useState<Record<string, any>[]>([]);
   const [themeConfigs, setThemeConfigs] = useState<Record<string, any>[]>([]);
   const [publicConfig, setPublicConfig] = useState<Record<string, any>>({});
+  const [walletConfig, setWalletConfig] = useState<Record<string, any>>({});
+  const [depositRequests, setDepositRequests] = useState<Record<string, any>[]>([]);
+  const [withdrawalRequests, setWithdrawalRequests] = useState<Record<string, any>[]>([]);
+  const [autoPaymentRecords, setAutoPaymentRecords] = useState<Record<string, any>[]>([]);
+  const [systemBackups, setSystemBackups] = useState<Record<string, any>[]>([]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -120,7 +126,7 @@ export default function App() {
       }
     };
     const [
-      u, r, s, cat, b, q, sh, pu, se, re, t, bn, c, eb, lpa, lpl, aj, n, rp, al, ig, hl, nc, tc, cfgSnap,
+      u, r, s, cat, b, q, sh, pu, se, re, t, bn, c, eb, lpa, lpl, aj, n, rp, al, ig, hl, nc, tc, dep, wd, ap, sb, cfgSnap, walletSnap,
     ] = await Promise.all([
       safeFetch("users"),
       safeFetch("roles"),
@@ -146,7 +152,12 @@ export default function App() {
       safeFetch("home_layouts"),
       safeFetch("navigation_configs"),
       safeFetch("theme_configs"),
+      safeFetch("deposit_requests"),
+      safeFetch("withdrawal_requests"),
+      safeFetch("auto_payment_records"),
+      safeFetch("system_backups"),
       getDoc(doc(db, "app_config", "public_settings")).catch(() => null),
+      getDoc(doc(db, "app_config", "wallet_settings")).catch(() => null),
     ]);
     setUsers(u);
     setRoles(r);
@@ -172,7 +183,12 @@ export default function App() {
     setHomeLayouts(hl);
     setNavConfigs(nc);
     setThemeConfigs(tc);
+    setDepositRequests(dep);
+    setWithdrawalRequests(wd);
+    setAutoPaymentRecords(ap);
+    setSystemBackups(sb);
     setPublicConfig(cfgSnap && cfgSnap.exists() ? cfgSnap.data() : {});
+    setWalletConfig(walletSnap && walletSnap.exists() ? walletSnap.data() : {});
   }, []);
 
   useEffect(() => {
@@ -281,6 +297,11 @@ export default function App() {
     navConfigs,
     themeConfigs,
     publicConfig,
+    walletConfig,
+    depositRequests,
+    withdrawalRequests,
+    autoPaymentRecords,
+    systemBackups,
   };
 
   const renderSection = () => {
@@ -303,6 +324,7 @@ export default function App() {
       case "regrading": return <RegradingSection p={shared} />;
       case "leaderboard": return <LeaderboardSection p={shared} />;
       case "rewards": return <RewardsSection p={shared} />;
+      case "wallet_finance": return <WalletFinanceSection p={shared} />;
       case "coupons": return <CouponsSection p={shared} />;
       case "banners": return <BannersSection p={shared} />;
       case "home_layout": return <HomeLayoutBuilderSection p={shared} />;

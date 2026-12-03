@@ -623,6 +623,8 @@ export function QuizSheetsSection({ p }: { p: AdminSharedProps }) {
   const [answerPolicy, setAnswerPolicy] = useState("lock_on_first_select");
   const [accessType, setAccessType] = useState<"free" | "paid_pack" | "approved_access">("free");
   const [priceBdt, setPriceBdt] = useState(0);
+  const [rewardBdt, setRewardBdt] = useState(0);
+  const [aiPersonalized, setAiPersonalized] = useState(false);
   const [learningPointsCost, setLearningPointsCost] = useState(0);
   const [pauseOnNetworkLoss, setPauseOnNetworkLoss] = useState(false);
   const [delayedResultRelease, setDelayedResultRelease] = useState(false);
@@ -661,6 +663,8 @@ export function QuizSheetsSection({ p }: { p: AdminSharedProps }) {
       language: "bilingual",
       accessType,
       priceBdt: accessType === "paid_pack" ? Math.max(0, Number(priceBdt) || 0) : 0,
+      rewardBdt: Math.max(0, Number(rewardBdt) || 0),
+      aiPersonalized,
       learningPointsCost: Math.max(0, Number(learningPointsCost) || 0),
       featured: true,
       dailyChallenge: false,
@@ -724,6 +728,10 @@ export function QuizSheetsSection({ p }: { p: AdminSharedProps }) {
             </div>
           )}
           <div>
+            <label className="field-label">Winner Pass Prize (৳ Reward BDT)</label>
+            <input className="input" type="number" min={0} max={50000} value={rewardBdt} onChange={(e) => setRewardBdt(Number(e.target.value))} />
+          </div>
+          <div>
             <label className="field-label">Learning Points Unlock Cost (0 = disabled)</label>
             <input className="input" type="number" min={0} value={learningPointsCost} onChange={(e) => setLearningPointsCost(Number(e.target.value))} />
           </div>
@@ -735,7 +743,8 @@ export function QuizSheetsSection({ p }: { p: AdminSharedProps }) {
             </select>
           </div>
           <div><label className="field-label">QR / Deep-Link Code</label><input className="input mono" value={sheetCode} onChange={(e) => setSheetCode(e.target.value)} required /></div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <label><input type="checkbox" checked={aiPersonalized} onChange={(e) => setAiPersonalized(e.target.checked)} /> AI Personalized Quiz (Gemini)</label>
             <label><input type="checkbox" checked={pauseOnNetworkLoss} onChange={(e) => setPauseOnNetworkLoss(e.target.checked)} /> Pause on Network Loss</label>
             <label><input type="checkbox" checked={delayedResultRelease} onChange={(e) => setDelayedResultRelease(e.target.checked)} /> Delayed Result Release</label>
           </div>

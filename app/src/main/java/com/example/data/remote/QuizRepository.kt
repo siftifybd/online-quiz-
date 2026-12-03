@@ -7,6 +7,7 @@ import com.example.core.common.OperationType
 import com.example.core.common.handleFirestoreError
 import android.util.Base64
 import com.example.data.model.ActivityItem
+import com.example.data.model.AdminManagedUser
 import com.example.data.model.AnswerReviewItem
 import com.example.data.model.AppPublicConfig
 import com.example.data.model.AutoPaymentRecord
@@ -39,6 +40,7 @@ import com.example.data.model.WithdrawalRequest
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -725,6 +727,11 @@ class QuizRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            runCatching {
+                auth.currentUser?.updateProfile(
+                    UserProfileChangeRequest.Builder().setPhotoUri(Uri.parse(url)).build()
+                )?.await()
+            }
             Result.success(url)
         } catch (e: CancellationException) {
             throw e
@@ -866,6 +873,257 @@ class QuizRepository(
     suspend fun deleteBanner(bannerId: String): Result<Unit> {
         return try {
             db.collection("banners").document(bannerId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllSubjectsAdmin(): Flow<List<SubjectItem>> =
+        db.collection("subjects")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(SubjectItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.order }
+            }
+
+    fun observeAllQuizSheetsAdmin(): Flow<List<QuizSheet>> =
+        db.collection("quiz_sheets")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuizSheet::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeAllSupportTicketsAdmin(): Flow<List<SupportTicket>> =
+        db.collection("support_tickets")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(SupportTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeAllUsersAdmin(): Flow<List<AdminManagedUser>> =
+        db.collection("users")
+            .snapshots()
+            .map { snap ->
+                snap.documents.map { doc ->
+                    val status = doc.getString("status") ?: doc.getString("accountStatus") ?: "active"
+                    val rawRole = doc.getString("role") ?: "user"
+                    val resolvedRole = if (RealtimeDatabaseManager.isBootstrapAdminUid(doc.id)) "super_admin" else rawRole
+                    AdminManagedUser(
+                        uid = doc.id,
+                        email = doc.getString("email").orEmpty(),
+                        displayName = doc.getString("fullName")?.ifBlank { null }
+                            ?: doc.getString("displayName").orEmpty().ifBlank { "Student" },
+                        photoUrl = doc.getString("photoURL") ?: doc.getString("photoUrl").orEmpty(),
+                        role = resolvedRole,
+                        status = status,
+                        emailVerified = doc.getBoolean("emailVerified") ?: false,
+                        disabled = status == "suspended",
+                        createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+                    )
+                }.sortedByDescending { it.createdAtMs }
+            }
+
+    suspend fun createSubjectAdmin(
+        nameEn: String,
+        nameBn: String,
+        descriptionEn: String,
+        order: Long
+    ): Result<String> {
+        return try {
+            requireUserId()
+            val ref = db.collection("subjects").document()
+            val cleanEn = nameEn.trim().take(100)
+            val cleanBn = nameBn.trim().ifBlank { cleanEn }.take(120)
+            ref.set(
+                mapOf(
+                    "nameEn" to cleanEn,
+                    "nameBn" to cleanBn,
+                    "descriptionEn" to descriptionEn.trim().take(500),
+                    "descriptionBn" to descriptionEn.trim().take(500),
+                    "iconName" to "school",
+                    "order" to order,
+                    "archived" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleSubjectArchivedAdmin(subjectId: String, archived: Boolean): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("subjects").document(subjectId).update(
+                mapOf(
+                    "archived" to archived,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createQuizSheetWithSampleQuestionAdmin(
+        subjectId: String,
+        titleEn: String,
+        titleBn: String,
+        difficulty: String,
+        accessType: String,
+        priceBdt: Double,
+        rewardBdt: Double,
+        questionText: String,
+        optionA: String,
+        optionB: String,
+        optionC: String,
+        optionD: String,
+        correctOption: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val bankRef = db.collection("question_banks").document()
+            val qRef = db.collection("questions").document()
+            val sheetRef = db.collection("quiz_sheets").document()
+            val cleanTitleEn = titleEn.trim().take(160)
+            val cleanTitleBn = titleBn.trim().ifBlank { cleanTitleEn }.take(160)
+            val sheetCode = "QZ${UUID.randomUUID().toString().replace("-", "").take(6).uppercase()}"
+            val batch = db.batch()
+            batch.set(
+                bankRef,
+                mapOf(
+                    "subjectId" to subjectId,
+                    "titleEn" to cleanTitleEn.take(150),
+                    "titleBn" to cleanTitleBn.take(150),
+                    "questionCount" to 1L,
+                    "status" to "active",
+                    "createdBy" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                qRef,
+                mapOf(
+                    "subjectId" to subjectId,
+                    "bankId" to bankRef.id,
+                    "language" to "bilingual",
+                    "questionTextEn" to questionText.trim(),
+                    "questionTextBn" to questionText.trim(),
+                    "optionAEn" to optionA.trim(),
+                    "optionBEn" to optionB.trim(),
+                    "optionCEn" to optionC.trim(),
+                    "optionDEn" to optionD.trim(),
+                    "optionABn" to optionA.trim(),
+                    "optionBBn" to optionB.trim(),
+                    "optionCBn" to optionC.trim(),
+                    "optionDBn" to optionD.trim(),
+                    "correctOption" to correctOption.trim().uppercase().takeIf { it in setOf("A", "B", "C", "D") }.orEmpty().ifBlank { "A" },
+                    "difficulty" to difficulty.trim().lowercase().takeIf { it in setOf("easy", "medium", "hard") }.orEmpty().ifBlank { "medium" },
+                    "marks" to 1.0,
+                    "negativeMarks" to 0.0,
+                    "status" to "approved",
+                    "version" to 1L,
+                    "createdBy" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                sheetRef,
+                mapOf(
+                    "subjectId" to subjectId,
+                    "bankId" to bankRef.id,
+                    "titleEn" to cleanTitleEn,
+                    "titleBn" to cleanTitleBn,
+                    "descriptionEn" to "Admin published exam ($sheetCode)",
+                    "descriptionBn" to "অ্যাডমিন প্রকাশিত পরীক্ষা ($sheetCode)",
+                    "questionCount" to 1L,
+                    "durationSeconds" to 300L,
+                    "marksPerQuestion" to 1.0,
+                    "negativeMarks" to 0.0,
+                    "passPercentage" to 40.0,
+                    "attemptLimit" to 10L,
+                    "answerPolicy" to "editable_until_submit",
+                    "accessType" to if (accessType == "paid_pack") "paid_pack" else "free",
+                    "priceBdt" to if (accessType == "paid_pack") priceBdt.coerceAtLeast(0.0) else 0.0,
+                    "rewardBdt" to rewardBdt.coerceAtLeast(0.0),
+                    "featured" to true,
+                    "status" to "published",
+                    "sheetCode" to sheetCode,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(sheetCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleQuizSheetStatusAdmin(sheetId: String, nextStatus: String): Result<Unit> {
+        return try {
+            requireUserId()
+            val allowed = nextStatus.takeIf { it in setOf("draft", "published", "scheduled", "closed", "archived") } ?: "published"
+            db.collection("quiz_sheets").document(sheetId).update(
+                mapOf(
+                    "status" to allowed,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendAdminSupportReply(ticket: SupportTicket, replyText: String, nextStatus: String = "in_progress"): Result<Unit> {
+        val cleanText = replyText.trim().take(2000)
+        if (cleanText.isBlank()) return Result.failure(IllegalArgumentException("Reply text is required"))
+        return try {
+            val uid = requireUserId()
+            val ticketRef = db.collection("support_tickets").document(ticket.id)
+            val msgRef = ticketRef.collection("messages").document()
+            val safeStatus = nextStatus.takeIf { it in setOf("open", "in_progress", "waiting", "resolved") } ?: "in_progress"
+            val batch = db.batch()
+            batch.set(
+                msgRef,
+                mapOf(
+                    "ticketId" to ticket.id,
+                    "userId" to ticket.userId,
+                    "senderId" to uid,
+                    "senderRole" to "admin",
+                    "text" to cleanText,
+                    "internalNote" to false,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                ticketRef,
+                mapOf(
+                    "status" to safeStatus,
+                    "lastMessagePreview" to cleanText.take(280),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

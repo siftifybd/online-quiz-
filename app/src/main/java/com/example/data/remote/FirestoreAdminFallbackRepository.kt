@@ -1,0 +1,844 @@
+package com.example.data.remote
+
+import android.content.Context
+import com.example.R
+import com.example.data.model.AdminManagedUser
+import com.example.data.model.WalletAccount
+import com.example.data.model.WalletConfig
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.functions.FirebaseFunctionsException
+import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
+import java.util.UUID
+
+internal fun isFunctionNotDeployed(e: Throwable): Boolean {
+    var cur: Throwable? = e
+    while (cur != null) {
+        if (cur is FirebaseFunctionsException) {
+            if (cur.code in setOf(
+                    FirebaseFunctionsException.Code.NOT_FOUND,
+                    FirebaseFunctionsException.Code.UNIMPLEMENTED,
+                    FirebaseFunctionsException.Code.UNAVAILABLE
+                )
+            ) {
+                return true
+            }
+        }
+        val msg = cur.message.orEmpty().uppercase()
+        if (msg.contains("NOT_FOUND") || msg.contains("UNIMPLEMENTED")) {
+            return true
+        }
+        cur = cur.cause
+    }
+    return false
+}
+
+internal fun resolveFirestoreInstance(context: Context?): FirebaseFirestore {
+    val dbId = runCatching {
+        context?.applicationContext?.getString(R.string.firestore_database_id)
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "ai-studio-android-onlinequ-eef2f770-c77b-4b4f-a3ca-2813879b3374"
+    return FirebaseFirestore.getInstance(dbId)
+}
+
+class FirestoreAdminFallbackRepository(
+    private val context: Context? = null,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    private val db: FirebaseFirestore
+        get() = resolveFirestoreInstance(context)
+
+    private fun requireUid(): String =
+        auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Please sign in first.")
+
+    private fun hashPin(pin: String, salt: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$salt:$pin".toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun maskAccount(number: String): String {
+        val clean = number.trim()
+        return if (clean.length >= 6) "${clean.take(3)}****${clean.takeLast(3)}" else clean
+    }
+
+    suspend fun getWalletDashboard(): Result<Unit> = runCatching {
+        val uid = auth.currentUser?.uid ?: return@runCatching
+        val ref = db.collection("wallet_accounts").document(uid)
+        val snap = ref.get().await()
+        if (!snap.exists()) {
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "addMoneyBalance" to 0.0,
+                    "rewardBalance" to 0.0,
+                    "totalBalance" to 0.0,
+                    "verified" to true,
+                    "hasWithdrawPin" to false,
+                    "savedMethod" to "",
+                    "savedAccountNumber" to "",
+                    "savedAccountMasked" to "",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    suspend fun submitDepositRequest(
+        provider: String,
+        amount: Double,
+        trxId: String,
+        senderNumber: String
+    ): Result<DepositSubmissionResult> = runCatching {
+        val uid = requireUid()
+        val cleanProv = provider.trim().lowercase()
+        val cleanTrx = trxId.trim().uppercase()
+        require(cleanProv in setOf("bkash", "nagad", "rocket", "upay")) { "Invalid provider" }
+        require(cleanTrx.length >= 4) { "Invalid Transaction ID" }
+
+        val cfgSnap = db.collection("app_config").document("wallet_settings").get().await()
+        val cfg = cfgSnap.toObject(WalletConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: WalletConfig()
+        require(cfg.walletEnabled) { "Wallet deposits are currently disabled by Admin." }
+        require(amount >= cfg.minDeposit && amount <= cfg.maxDeposit) {
+            "Amount must be between ৳${cfg.minDeposit.toInt()} and ৳${cfg.maxDeposit.toInt()}"
+        }
+
+        val reqRef = db.collection("deposit_requests").document()
+        val merchant = cfg.providerNumbers[cleanProv].orEmpty()
+        reqRef.set(
+            mapOf(
+                "userId" to uid,
+                "userEmail" to (auth.currentUser?.email ?: ""),
+                "provider" to cleanProv,
+                "amount" to amount,
+                "trxId" to cleanTrx,
+                "senderNumber" to senderNumber.trim(),
+                "merchantNumber" to merchant,
+                "status" to "pending",
+                "autoVerified" to false,
+                "verifiedBy" to "",
+                "adminNote" to "",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+
+        val walletSnap = db.collection("wallet_accounts").document(uid).get().await()
+        val currentBal = (walletSnap.getDouble("totalBalance")) ?: 0.0
+        DepositSubmissionResult(
+            requestId = reqRef.id,
+            status = "pending",
+            autoVerified = false,
+            newBalance = currentBal,
+            amount = amount
+        )
+    }
+
+    suspend fun saveWithdrawalPinAndAccount(
+        provider: String,
+        accountNumber: String,
+        pin: String,
+        currentPin: String
+    ): Result<String> = runCatching {
+        val uid = requireUid()
+        val cleanProv = provider.trim().lowercase()
+        val cleanAcc = accountNumber.trim()
+        val cleanPin = pin.trim()
+        require(cleanProv in setOf("bkash", "nagad", "rocket", "upay")) { "Select a valid provider" }
+        require(cleanAcc.length in 10..18) { "Enter a valid mobile banking account number" }
+        require(cleanPin.length in 4..6 && cleanPin.all { it.isDigit() }) { "PIN must be 4-6 digits" }
+
+        val secRef = db.collection("wallet_security").document(uid)
+        val secSnap = secRef.get().await()
+        if (secSnap.exists()) {
+            val oldHash = secSnap.getString("pinHash").orEmpty()
+            val salt = secSnap.getString("salt").orEmpty()
+            if (oldHash.isNotBlank() && hashPin(currentPin.trim(), salt) != oldHash) {
+                error("Current PIN is incorrect")
+            }
+        }
+        val newSalt = UUID.randomUUID().toString().take(12)
+        val newHash = hashPin(cleanPin, newSalt)
+        val masked = maskAccount(cleanAcc)
+
+        secRef.set(
+            mapOf(
+                "userId" to uid,
+                "salt" to newSalt,
+                "pinHash" to newHash,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+
+        val walletRef = db.collection("wallet_accounts").document(uid)
+        val walletSnap = walletRef.get().await()
+        if (!walletSnap.exists()) {
+            walletRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "addMoneyBalance" to 0.0,
+                    "rewardBalance" to 0.0,
+                    "totalBalance" to 0.0,
+                    "verified" to true,
+                    "hasWithdrawPin" to true,
+                    "savedMethod" to cleanProv,
+                    "savedAccountNumber" to cleanAcc,
+                    "savedAccountMasked" to masked,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            walletRef.update(
+                mapOf(
+                    "hasWithdrawPin" to true,
+                    "savedMethod" to cleanProv,
+                    "savedAccountNumber" to cleanAcc,
+                    "savedAccountMasked" to masked,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        masked
+    }
+
+    suspend fun submitWithdrawalRequest(
+        provider: String,
+        accountNumber: String,
+        amount: Double,
+        pin: String
+    ): Result<WithdrawSubmissionResult> = runCatching {
+        val uid = requireUid()
+        val cleanProv = provider.trim().lowercase()
+        val cleanAcc = accountNumber.trim()
+        val cleanPin = pin.trim()
+
+        val cfgSnap = db.collection("app_config").document("wallet_settings").get().await()
+        val cfg = cfgSnap.toObject(WalletConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: WalletConfig()
+        require(cfg.walletEnabled) { "Withdrawals are disabled by Admin" }
+        require(amount >= cfg.minWithdraw && amount <= cfg.maxWithdraw) {
+            "Withdrawal must be between ৳${cfg.minWithdraw.toInt()} and ৳${cfg.maxWithdraw.toInt()}"
+        }
+
+        val secSnap = db.collection("wallet_security").document(uid).get().await()
+        require(secSnap.exists()) { "Set your Withdrawal PIN first" }
+        val expectedHash = secSnap.getString("pinHash").orEmpty()
+        val salt = secSnap.getString("salt").orEmpty()
+        require(hashPin(cleanPin, salt) == expectedHash) { "Incorrect Withdrawal PIN" }
+
+        val masked = maskAccount(cleanAcc)
+        val reqRef = db.collection("withdrawal_requests").document()
+        val txRef = db.collection("wallet_transactions").document()
+        val walletRef = db.collection("wallet_accounts").document(uid)
+
+        val newBal = db.runTransaction { tx ->
+            val wSnap = tx.get(walletRef)
+            val w = wSnap.toObject(WalletAccount::class.java) ?: WalletAccount(id = uid, userId = uid)
+            require(w.totalBalance >= amount) { "Insufficient wallet balance" }
+            val deductAdd = minOf(w.addMoneyBalance, amount)
+            val deductReward = amount - deductAdd
+            val nextAdd = (w.addMoneyBalance - deductAdd).coerceAtLeast(0.0)
+            val nextRew = (w.rewardBalance - deductReward).coerceAtLeast(0.0)
+            val nextTotal = (nextAdd + nextRew).coerceAtLeast(0.0)
+
+            tx.update(
+                walletRef,
+                mapOf(
+                    "addMoneyBalance" to nextAdd,
+                    "rewardBalance" to nextRew,
+                    "totalBalance" to nextTotal,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            tx.set(
+                reqRef,
+                mapOf(
+                    "userId" to uid,
+                    "userEmail" to (auth.currentUser?.email ?: ""),
+                    "provider" to cleanProv,
+                    "accountNumber" to cleanAcc,
+                    "accountMasked" to masked,
+                    "amount" to amount,
+                    "status" to "pending",
+                    "adminNote" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            tx.set(
+                txRef,
+                mapOf(
+                    "userId" to uid,
+                    "type" to "withdraw_request",
+                    "direction" to "debit",
+                    "amount" to amount,
+                    "provider" to cleanProv,
+                    "trxId" to reqRef.id,
+                    "titleEn" to "Withdrawal Request",
+                    "titleBn" to "টাকা উত্তোলন অনুরোধ",
+                    "status" to "pending",
+                    "refId" to reqRef.id,
+                    "balanceAfter" to nextTotal,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            nextTotal
+        }.await()
+
+        WithdrawSubmissionResult(
+            requestId = reqRef.id,
+            status = "pending",
+            amount = amount,
+            newBalance = newBal,
+            accountMasked = masked
+        )
+    }
+
+    suspend fun unlockQuizWithWallet(sheetId: String): Result<Double> = runCatching {
+        val uid = requireUid()
+        val sheetRef = db.collection("quiz_sheets").document(sheetId)
+        val unlockRef = db.collection("pack_unlocks").document("${uid}_$sheetId")
+        val walletRef = db.collection("wallet_accounts").document(uid)
+        val txRef = db.collection("wallet_transactions").document()
+
+        db.runTransaction { tx ->
+            val sheetSnap = tx.get(sheetRef)
+            val price = sheetSnap.getDouble("priceBdt") ?: 0.0
+            val titleEn = sheetSnap.getString("titleEn").orEmpty()
+            val existingUnlock = tx.get(unlockRef)
+            val wSnap = tx.get(walletRef)
+            val w = wSnap.toObject(WalletAccount::class.java) ?: WalletAccount(id = uid, userId = uid)
+            if (existingUnlock.exists() && existingUnlock.getBoolean("active") == true) {
+                return@runTransaction w.totalBalance
+            }
+            require(w.totalBalance >= price) { "Insufficient wallet balance" }
+            val deductAdd = minOf(w.addMoneyBalance, price)
+            val deductRew = price - deductAdd
+            val nextAdd = (w.addMoneyBalance - deductAdd).coerceAtLeast(0.0)
+            val nextRew = (w.rewardBalance - deductRew).coerceAtLeast(0.0)
+            val nextTotal = (nextAdd + nextRew).coerceAtLeast(0.0)
+
+            tx.update(
+                walletRef,
+                mapOf(
+                    "addMoneyBalance" to nextAdd,
+                    "rewardBalance" to nextRew,
+                    "totalBalance" to nextTotal,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            tx.set(
+                unlockRef,
+                mapOf(
+                    "userId" to uid,
+                    "sheetId" to sheetId,
+                    "source" to "wallet",
+                    "referenceId" to txRef.id,
+                    "priceBdtSnapshot" to price,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            tx.set(
+                txRef,
+                mapOf(
+                    "userId" to uid,
+                    "type" to "unlock_quiz",
+                    "direction" to "debit",
+                    "amount" to price,
+                    "provider" to "wallet",
+                    "trxId" to txRef.id,
+                    "titleEn" to "Unlocked: $titleEn",
+                    "titleBn" to "আনলক করা হয়েছে: $titleEn",
+                    "status" to "completed",
+                    "refId" to sheetId,
+                    "balanceAfter" to nextTotal,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            nextTotal
+        }.await()
+    }
+
+    suspend fun reviewDepositRequest(requestId: String, action: String, adminNote: String): Result<Unit> = runCatching {
+        val adminUid = requireUid()
+        val approve = action.equals("approve", ignoreCase = true)
+        val depRef = db.collection("deposit_requests").document(requestId)
+        db.runTransaction { tx ->
+            val depSnap = tx.get(depRef)
+            require(depSnap.exists()) { "Deposit request not found" }
+            if (depSnap.getString("status") != "pending") return@runTransaction
+            val userId = depSnap.getString("userId").orEmpty()
+            val amount = depSnap.getDouble("amount") ?: 0.0
+            val provider = depSnap.getString("provider").orEmpty()
+            val trxId = depSnap.getString("trxId").orEmpty()
+            val wRef = db.collection("wallet_accounts").document(userId)
+            val wSnap = if (approve) tx.get(wRef) else null
+
+            tx.update(
+                depRef,
+                mapOf(
+                    "status" to if (approve) "approved" else "rejected",
+                    "verifiedBy" to adminUid,
+                    "adminNote" to adminNote.trim(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (approve && wSnap != null) {
+                val cur = wSnap.toObject(WalletAccount::class.java) ?: WalletAccount(id = userId, userId = userId)
+                val nextAdd = cur.addMoneyBalance + amount
+                val nextTotal = nextAdd + cur.rewardBalance
+                tx.set(
+                    wRef,
+                    mapOf(
+                        "userId" to userId,
+                        "addMoneyBalance" to nextAdd,
+                        "rewardBalance" to cur.rewardBalance,
+                        "totalBalance" to nextTotal,
+                        "verified" to true,
+                        "hasWithdrawPin" to cur.hasWithdrawPin,
+                        "savedMethod" to cur.savedMethod,
+                        "savedAccountNumber" to cur.savedAccountNumber,
+                        "savedAccountMasked" to cur.savedAccountMasked,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                val txDoc = db.collection("wallet_transactions").document()
+                tx.set(
+                    txDoc,
+                    mapOf(
+                        "userId" to userId,
+                        "type" to "deposit",
+                        "direction" to "credit",
+                        "amount" to amount,
+                        "provider" to provider,
+                        "trxId" to trxId,
+                        "titleEn" to "Deposit Approved (${provider.uppercase()})",
+                        "titleBn" to "ডিপোজিট অনুমোদিত",
+                        "status" to "completed",
+                        "refId" to requestId,
+                        "balanceAfter" to nextTotal,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+        }.await()
+    }
+
+    suspend fun reviewWithdrawalRequest(requestId: String, action: String, adminNote: String): Result<Unit> = runCatching {
+        requireUid()
+        val approve = action.equals("approve", ignoreCase = true)
+        val wdRef = db.collection("withdrawal_requests").document(requestId)
+        db.runTransaction { tx ->
+            val snap = tx.get(wdRef)
+            require(snap.exists()) { "Withdrawal request not found" }
+            if (snap.getString("status") != "pending") return@runTransaction
+            val userId = snap.getString("userId").orEmpty()
+            val amount = snap.getDouble("amount") ?: 0.0
+            val wRef = db.collection("wallet_accounts").document(userId)
+            val wSnap = if (!approve) tx.get(wRef) else null
+
+            tx.update(
+                wdRef,
+                mapOf(
+                    "status" to if (approve) "approved" else "rejected",
+                    "adminNote" to adminNote.trim(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (!approve && wSnap != null) {
+                val cur = wSnap.toObject(WalletAccount::class.java) ?: WalletAccount(id = userId, userId = userId)
+                val nextAdd = cur.addMoneyBalance + amount
+                val nextTotal = nextAdd + cur.rewardBalance
+                tx.update(
+                    wRef,
+                    mapOf(
+                        "addMoneyBalance" to nextAdd,
+                        "totalBalance" to nextTotal,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                val refundTx = db.collection("wallet_transactions").document()
+                tx.set(
+                    refundTx,
+                    mapOf(
+                        "userId" to userId,
+                        "type" to "withdraw_refund",
+                        "direction" to "credit",
+                        "amount" to amount,
+                        "provider" to (snap.getString("provider") ?: ""),
+                        "trxId" to requestId,
+                        "titleEn" to "Withdrawal Refunded",
+                        "titleBn" to "উইথড্র ফেরত",
+                        "status" to "completed",
+                        "refId" to requestId,
+                        "balanceAfter" to nextTotal,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+        }.await()
+    }
+
+    suspend fun updateWalletConfig(
+        walletEnabled: Boolean,
+        autoVerifyEnabled: Boolean,
+        minDeposit: Double,
+        maxDeposit: Double,
+        defaultDepositAmount: Double,
+        minWithdraw: Double,
+        maxWithdraw: Double,
+        providerNumbers: Map<String, String>
+    ): Result<Unit> = runCatching {
+        requireUid()
+        val payload = mapOf(
+            "walletEnabled" to walletEnabled,
+            "autoVerifyEnabled" to autoVerifyEnabled,
+            "minDeposit" to minDeposit,
+            "maxDeposit" to maxDeposit,
+            "defaultDepositAmount" to defaultDepositAmount,
+            "minWithdraw" to minWithdraw,
+            "maxWithdraw" to maxWithdraw,
+            "quickDepositAmounts" to listOf(50.0, 100.0, 200.0, 500.0),
+            "providerNumbers" to providerNumbers.mapValues { it.value.trim() },
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val batch = db.batch()
+        batch.set(db.collection("app_config").document("wallet_settings"), payload, SetOptions.merge())
+        batch.set(
+            db.collection("app_config").document("public_settings"),
+            mapOf("walletEnabled" to walletEnabled, "updatedAt" to FieldValue.serverTimestamp()),
+            SetOptions.merge()
+        )
+        batch.commit().await()
+    }
+
+    suspend fun addAutoPaymentRecord(
+        provider: String,
+        trxId: String,
+        amount: Double,
+        senderNumber: String
+    ): Result<Unit> = runCatching {
+        requireUid()
+        val cleanProv = provider.trim().lowercase()
+        val cleanTrx = trxId.trim().uppercase()
+        require(cleanTrx.length >= 4 && amount > 0.0) { "Valid TrxID and amount required" }
+        db.collection("auto_payment_records").document("${cleanProv}_$cleanTrx").set(
+            mapOf(
+                "provider" to cleanProv,
+                "trxId" to cleanTrx,
+                "amount" to amount,
+                "senderNumber" to senderNumber.trim(),
+                "status" to "unused",
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun syncMyAdminClaims(): Result<Boolean> = runCatching {
+        val user = auth.currentUser ?: return@runCatching false
+        val uid = user.uid
+        if (RealtimeDatabaseManager.isBootstrapAdminUid(uid)) return@runCatching true
+        val adminDoc = db.collection("admins").document(uid).get().await()
+        if (adminDoc.exists() && adminDoc.getBoolean("active") != false) return@runCatching true
+        val roleDoc = db.collection("roles").document(uid).get().await()
+        if (roleDoc.exists() && roleDoc.getBoolean("active") == true &&
+            roleDoc.getString("role") in setOf("admin", "super_admin", "quiz_editor")
+        ) {
+            return@runCatching true
+        }
+        val rtdbSnap = runCatching { RealtimeDatabaseManager.adminsRef().child(uid).get().await() }.getOrNull()
+        rtdbSnap != null && RealtimeDatabaseManager.isAdminSnapshot(rtdbSnap)
+    }
+
+    suspend fun grantOrRevokeAdmin(emailOrUid: String, role: String, active: Boolean): Result<String> = runCatching {
+        val actorUid = requireUid()
+        val clean = emailOrUid.trim()
+        val isEmail = clean.contains("@")
+        val targetSnap = if (isEmail) {
+            val res = db.collection("users").whereEqualTo("email", clean.lowercase()).limit(1).get().await()
+            if (!res.isEmpty) res.documents.first()
+            else {
+                val resRaw = db.collection("users").whereEqualTo("email", clean).limit(1).get().await()
+                resRaw.documents.firstOrNull()
+            }
+        } else {
+            db.collection("users").document(clean).get().await().takeIf { it.exists() }
+        }
+        val targetUid = targetSnap?.id ?: if (!isEmail) clean else error("User with email $clean has not signed in yet.")
+        require(!RealtimeDatabaseManager.isBootstrapAdminUid(targetUid) || active) {
+            "Bootstrap Super Admin cannot be revoked."
+        }
+        val targetEmail = targetSnap?.getString("email") ?: if (isEmail) clean.lowercase() else ""
+        val nextRole = if (active) role else "user"
+
+        val batch = db.batch()
+        batch.set(
+            db.collection("roles").document(targetUid),
+            mapOf(
+                "userId" to targetUid,
+                "email" to targetEmail,
+                "role" to nextRole,
+                "active" to active,
+                "assignedBy" to actorUid,
+                "createdAt" to (targetSnap?.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        )
+        if (active) {
+            batch.set(
+                db.collection("admins").document(targetUid),
+                mapOf(
+                    "uid" to targetUid,
+                    "email" to targetEmail,
+                    "role" to nextRole,
+                    "active" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            )
+        } else {
+            batch.delete(db.collection("admins").document(targetUid))
+        }
+        if (targetSnap != null) {
+            batch.update(
+                db.collection("users").document(targetUid),
+                mapOf("role" to nextRole, "updatedAt" to FieldValue.serverTimestamp())
+            )
+        }
+        batch.commit().await()
+
+        runCatching {
+            val rtdbRef = RealtimeDatabaseManager.adminsRef().child(targetUid)
+            if (active) rtdbRef.setValue(true).await() else rtdbRef.removeValue().await()
+        }
+        targetEmail.ifBlank { targetUid }
+    }
+
+    suspend fun adminListUsers(): Result<List<AdminManagedUser>> = runCatching {
+        requireUid()
+        val usersSnap = db.collection("users").get().await()
+        val rolesSnap = runCatching { db.collection("roles").get().await() }.getOrNull()
+        val adminsSnap = runCatching { db.collection("admins").get().await() }.getOrNull()
+
+        val roleMap = mutableMapOf<String, String>()
+        rolesSnap?.documents?.forEach { doc ->
+            if (doc.getBoolean("active") == true) {
+                roleMap[doc.id] = doc.getString("role") ?: "admin"
+            }
+        }
+        adminsSnap?.documents?.forEach { doc ->
+            if (doc.getBoolean("active") != false) {
+                roleMap.putIfAbsent(doc.id, doc.getString("role") ?: "admin")
+            }
+        }
+
+        val list = usersSnap.documents.map { doc ->
+            val uid = doc.id
+            val resolvedRole = roleMap[uid]
+                ?: if (RealtimeDatabaseManager.isBootstrapAdminUid(uid)) "super_admin" else (doc.getString("role") ?: "user")
+            val status = doc.getString("status") ?: doc.getString("accountStatus") ?: "active"
+            AdminManagedUser(
+                uid = uid,
+                email = doc.getString("email").orEmpty(),
+                displayName = doc.getString("fullName")?.ifBlank { null }
+                    ?: doc.getString("displayName").orEmpty().ifBlank { "Student" },
+                photoUrl = doc.getString("photoURL") ?: doc.getString("photoUrl").orEmpty(),
+                role = resolvedRole,
+                status = status,
+                emailVerified = doc.getBoolean("emailVerified") ?: false,
+                disabled = status == "suspended",
+                createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+            )
+        }.toMutableList()
+
+        // Ensure current admin / bootstrap admin always appears even if profile wasn't listed
+        val knownIds = list.map { it.uid }.toSet()
+        auth.currentUser?.let { cur ->
+            if (cur.uid !in knownIds) {
+                list += AdminManagedUser(
+                    uid = cur.uid,
+                    email = cur.email.orEmpty(),
+                    displayName = cur.displayName ?: "Admin",
+                    photoUrl = cur.photoUrl?.toString().orEmpty(),
+                    role = if (RealtimeDatabaseManager.isBootstrapAdminUid(cur.uid)) "super_admin" else (roleMap[cur.uid] ?: "admin"),
+                    status = "active",
+                    emailVerified = cur.isEmailVerified,
+                    disabled = false,
+                    createdAtMs = System.currentTimeMillis()
+                )
+            }
+        }
+        list.sortedByDescending { it.createdAtMs }
+    }
+
+    suspend fun adminSetUserStatus(targetUid: String, banned: Boolean): Result<String> = runCatching {
+        requireUid()
+        require(!RealtimeDatabaseManager.isBootstrapAdminUid(targetUid)) { "Cannot ban Bootstrap Super Admin" }
+        val nextStatus = if (banned) "suspended" else "active"
+        db.collection("users").document(targetUid).update(
+            mapOf(
+                "status" to nextStatus,
+                "accountStatus" to nextStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        runCatching {
+            RealtimeDatabaseManager.usersRef().child(targetUid)
+                .updateChildren(mapOf("status" to nextStatus, "updatedAt" to System.currentTimeMillis()))
+                .await()
+        }
+        nextStatus
+    }
+
+    suspend fun adminDeleteUser(targetUid: String): Result<Unit> = runCatching {
+        requireUid()
+        require(!RealtimeDatabaseManager.isBootstrapAdminUid(targetUid)) { "Cannot delete Bootstrap Super Admin" }
+        val batch = db.batch()
+        batch.delete(db.collection("users").document(targetUid))
+        batch.delete(db.collection("roles").document(targetUid))
+        batch.delete(db.collection("admins").document(targetUid))
+        batch.commit().await()
+        runCatching {
+            RealtimeDatabaseManager.usersRef().child(targetUid).removeValue().await()
+            RealtimeDatabaseManager.adminsRef().child(targetUid).removeValue().await()
+        }
+    }
+
+    suspend fun configureFirebaseBackup(connected: Boolean, schedule: String): Result<Unit> = runCatching {
+        requireUid()
+        val batch = db.batch()
+        batch.set(
+            db.collection("app_config").document("public_settings"),
+            mapOf("backupConnected" to connected, "updatedAt" to FieldValue.serverTimestamp()),
+            SetOptions.merge()
+        )
+        batch.set(
+            db.collection("integration_status").document("backup"),
+            mapOf(
+                "provider" to "backup",
+                "status" to if (connected) "connected" else "disconnected",
+                "schedule" to schedule,
+                "lastMessage" to if (connected) "Connected ($schedule)" else "Disconnected",
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        )
+        batch.commit().await()
+    }
+
+    suspend fun runFirebaseBackupSync(): Result<String> = runCatching {
+        val uid = requireUid()
+        val usersCount = db.collection("users").get().await().size().toLong()
+        val subjectsCount = db.collection("subjects").get().await().size().toLong()
+        val sheetsCount = db.collection("quiz_sheets").get().await().size().toLong()
+        val questionsCount = runCatching { db.collection("questions").get().await().size().toLong() }.getOrDefault(0L)
+        val bannersCount = db.collection("banners").get().await().size().toLong()
+        val pendingDep = db.collection("deposit_requests").whereEqualTo("status", "pending").get().await().size().toLong()
+        val pendingWd = db.collection("withdrawal_requests").whereEqualTo("status", "pending").get().await().size().toLong()
+        val wallets = db.collection("wallet_accounts").get().await()
+        val totalBal = wallets.documents.sumOf { it.getDouble("totalBalance") ?: 0.0 }
+
+        val ref = db.collection("system_backups").document()
+        ref.set(
+            mapOf(
+                "usersCount" to usersCount,
+                "subjectsCount" to subjectsCount,
+                "quizSheetsCount" to sheetsCount,
+                "questionsCount" to questionsCount,
+                "bannersCount" to bannersCount,
+                "pendingDepositsCount" to pendingDep,
+                "pendingWithdrawalsCount" to pendingWd,
+                "totalWalletBalanceBdt" to totalBal,
+                "triggeredBy" to (auth.currentUser?.email ?: uid),
+                "syncedAtMs" to System.currentTimeMillis(),
+                "status" to "completed",
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        ref.id
+    }
+
+    suspend fun adminUpdatePublicSettings(
+        walletEnabled: Boolean,
+        sliderEnabled: Boolean,
+        leaderboardEnabled: Boolean,
+        maintenanceMode: Boolean,
+        showWalletShortcut: Boolean
+    ): Result<Unit> = runCatching {
+        requireUid()
+        db.collection("app_config").document("public_settings").set(
+            mapOf(
+                "walletEnabled" to walletEnabled,
+                "sliderEnabled" to sliderEnabled,
+                "leaderboardEnabled" to leaderboardEnabled,
+                "maintenanceMode" to maintenanceMode,
+                "showWalletShortcut" to showWalletShortcut,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        ).await()
+    }
+
+    suspend fun publishInAppNotice(
+        titleEn: String,
+        titleBn: String,
+        bodyEn: String,
+        bodyBn: String
+    ): Result<Int> = runCatching {
+        requireUid()
+        val cleanTitleEn = titleEn.trim()
+        val cleanTitleBn = titleBn.trim().ifBlank { cleanTitleEn }
+        val cleanBodyEn = bodyEn.trim()
+        val cleanBodyBn = bodyBn.trim().ifBlank { cleanBodyEn }
+
+        val noticeRef = db.collection("notifications").document()
+        noticeRef.set(
+            mapOf(
+                "titleEn" to cleanTitleEn,
+                "titleBn" to cleanTitleBn,
+                "bodyEn" to cleanBodyEn,
+                "bodyBn" to cleanBodyBn,
+                "category" to "announcements",
+                "status" to "sent",
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+
+        val users = db.collection("users").get().await().documents
+        var delivered = 0
+        users.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { userDoc ->
+                val itemRef = db.collection("user_notifications")
+                    .document(userDoc.id)
+                    .collection("items")
+                    .document(noticeRef.id)
+                batch.set(
+                    itemRef,
+                    mapOf(
+                        "titleEn" to cleanTitleEn,
+                        "titleBn" to cleanTitleBn,
+                        "bodyEn" to cleanBodyEn,
+                        "bodyBn" to cleanBodyBn,
+                        "category" to "announcements",
+                        "read" to false,
+                        "archived" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                delivered++
+            }
+            batch.commit().await()
+        }
+        delivered
+    }
+}
