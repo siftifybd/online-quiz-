@@ -43,7 +43,10 @@ import kotlin.math.sin
  * colorful A/B/C/D tiles, and twinkling stars on deep cosmic hills.
  */
 @Composable
-fun LoginHeroIllustration(modifier: Modifier = Modifier) {
+fun LoginHeroIllustration(
+    modifier: Modifier = Modifier,
+    illustrationHeight: androidx.compose.ui.unit.Dp = 136.dp
+) {
     val reduceMotion = LocalReduceMotion.current
     val transition = rememberInfiniteTransition(label = "loginHeroAnim")
     val floatOffset by transition.animateFloat(
@@ -61,7 +64,7 @@ fun LoginHeroIllustration(modifier: Modifier = Modifier) {
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(136.dp)
+            .height(illustrationHeight)
     ) {
         val w = size.width
         val h = size.height

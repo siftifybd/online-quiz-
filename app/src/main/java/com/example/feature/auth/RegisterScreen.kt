@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -117,52 +118,40 @@ fun RegisterScreen(
         )
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(AuthPalette.SheetWhite)
-            .testTag("register_screen"),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        // Upper gradient backdrop behind curved top bar & AuthHeroSlider
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(270.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            AuthPalette.DeepNavy,
-                            AuthPalette.MidnightPurple,
-                            AuthPalette.RoyalViolet,
-                            AuthPalette.ElectricBlue
-                        )
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        AuthPalette.DeepNavy,
+                        AuthPalette.MidnightPurple,
+                        AuthPalette.RoyalViolet,
+                        AuthPalette.ElectricBlue
                     )
                 )
-        )
+            )
+            .testTag("register_screen")
+    ) {
+        val isCompactHeight = maxHeight < 680.dp
+
         Column(
             modifier = Modifier
                 .widthIn(max = 540.dp)
                 .fillMaxSize()
-                .verticalScroll(scrollState)
-                .imePadding(),
+                .align(Alignment.TopCenter),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // LOCKED HEADER & SLIDER SECTION (stays pinned at the top while form scrolls)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                AuthPalette.DeepNavy,
-                                AuthPalette.MidnightPurple,
-                                AuthPalette.RoyalViolet,
-                                AuthPalette.ElectricBlue
-                            )
-                        )
-                    )
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(
+                        horizontal = 20.dp,
+                        vertical = if (isCompactHeight) 6.dp else 10.dp
+                    )
+                    .testTag("register_locked_header"),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -196,30 +185,49 @@ fun RegisterScreen(
                     )
                 }
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(if (isCompactHeight) 6.dp else 8.dp))
 
                 AuthHeroSlider(
                     banners = authBanners,
-                    compact = true,
+                    compact = isCompactHeight,
+                    isRegister = true,
                     modifier = Modifier.testTag("auth_hero_slider")
                 )
-
-                Spacer(Modifier.height(4.dp))
             }
 
-            // Rounded White Form Container + Bottom Wave Decoration
+            // INDEPENDENTLY SCROLLABLE PREMIUM FORM SHEET
             Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
                 color = AuthPalette.SheetWhite,
-                modifier = Modifier.fillMaxWidth()
+                shadowElevation = 14.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .imePadding()
+                        .testTag("register_form_scroll"),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 10.dp, bottom = 2.dp)
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(AuthPalette.InputBorder)
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                 // "Create Account" Two-Tone Heading
                 Text(
                     text = buildAnnotatedString {
@@ -512,13 +520,14 @@ fun RegisterScreen(
                             .padding(horizontal = 4.dp, vertical = 6.dp)
                             .testTag("register_login_link")
                     )
-                }
+                    }
+                    }
+
+                    AuthBottomWaveDecoration(
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                    )
                 }
             }
-
-            AuthBottomWaveDecoration(
-                modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-            )
         }
     }
 }

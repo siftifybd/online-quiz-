@@ -206,6 +206,8 @@ class WalletAndFeatureRobolectricTest {
 
         composeRule.onNodeWithTag("auth_hero_slider").assertIsDisplayed()
         composeRule.onNodeWithText("Slide 1").assertIsDisplayed()
+        composeRule.onNodeWithTag("login_register_link").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_hero_slider").assertIsDisplayed()
         composeRule.onNodeWithTag("login_github_button").performScrollTo().performClick()
         assertTrue(githubTapped)
     }
@@ -434,6 +436,8 @@ class WalletAndFeatureRobolectricTest {
 
         composeRule.onNodeWithTag("auth_hero_slider").assertIsDisplayed()
         composeRule.onNodeWithText("Register Slide 1").assertIsDisplayed()
+        composeRule.onNodeWithTag("register_login_link").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_hero_slider").assertIsDisplayed()
     }
 
     @Test

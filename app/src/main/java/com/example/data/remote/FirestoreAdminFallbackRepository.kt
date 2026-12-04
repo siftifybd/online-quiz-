@@ -3,6 +3,7 @@ package com.example.data.remote
 import android.content.Context
 import com.example.R
 import com.example.data.model.AdminManagedUser
+import com.example.data.model.GlobalAnnouncement
 import com.example.data.model.WalletAccount
 import com.example.data.model.WalletConfig
 import com.google.firebase.Firebase
@@ -792,53 +793,352 @@ class FirestoreAdminFallbackRepository(
         titleBn: String,
         bodyEn: String,
         bodyBn: String
-    ): Result<Int> = runCatching {
-        requireUid()
-        val cleanTitleEn = titleEn.trim()
-        val cleanTitleBn = titleBn.trim().ifBlank { cleanTitleEn }
-        val cleanBodyEn = bodyEn.trim()
-        val cleanBodyBn = bodyBn.trim().ifBlank { cleanBodyEn }
+    ): Result<Int> = publishOrScheduleNotification(
+        titleEn = titleEn,
+        titleBn = titleBn,
+        bodyEn = bodyEn,
+        bodyBn = bodyBn,
+        category = "announcements",
+        deepLink = "",
+        scheduledAtMs = 0L,
+        targetAudience = "all",
+        targetUserId = ""
+    ).map { it.deliveredCount.toInt() }
+
+    private suspend fun resolveTargetUids(targetAudience: String, targetUserInput: String): List<String> {
+        if (targetAudience == "user") {
+            val clean = targetUserInput.trim()
+            require(clean.isNotBlank()) { "Target User UID or Email is required" }
+            if (clean.contains("@")) {
+                val res = db.collection("users").whereEqualTo("email", clean.lowercase()).limit(1).get().await()
+                val doc = res.documents.firstOrNull()
+                    ?: db.collection("users").whereEqualTo("email", clean).limit(1).get().await().documents.firstOrNull()
+                return listOfNotNull(doc?.id).also {
+                    require(it.isNotEmpty()) { "User with email $clean not found" }
+                }
+            }
+            return listOf(clean)
+        }
+        return db.collection("users").get().await().documents.map { it.id }
+    }
+
+    private suspend fun fanOutNotificationToUsers(
+        noticeId: String,
+        titleEn: String,
+        titleBn: String,
+        bodyEn: String,
+        bodyBn: String,
+        category: String,
+        deepLink: String,
+        targetUids: List<String>
+    ): Int {
+        var delivered = 0
+        targetUids.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { uid ->
+                val itemRef = db.collection("user_notifications")
+                    .document(uid)
+                    .collection("items")
+                    .document(noticeId)
+                val payload = mutableMapOf<String, Any>(
+                    "titleEn" to titleEn,
+                    "titleBn" to titleBn,
+                    "bodyEn" to bodyEn,
+                    "bodyBn" to bodyBn,
+                    "category" to category,
+                    "read" to false,
+                    "archived" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (deepLink.isNotBlank()) {
+                    payload["deepLink"] = deepLink
+                }
+                batch.set(itemRef, payload, SetOptions.merge())
+                delivered++
+            }
+            batch.commit().await()
+        }
+        runCatching {
+            RealtimeDatabaseManager.pushEventsRef().child(noticeId).setValue(
+                mapOf(
+                    "noticeId" to noticeId,
+                    "title" to titleEn,
+                    "body" to bodyEn,
+                    "category" to category,
+                    "deepLink" to deepLink,
+                    "targetCount" to delivered,
+                    "pushedAtMs" to System.currentTimeMillis()
+                )
+            ).await()
+        }
+        return delivered
+    }
+
+    suspend fun publishOrScheduleNotification(
+        titleEn: String,
+        titleBn: String,
+        bodyEn: String,
+        bodyBn: String,
+        category: String = "announcements",
+        deepLink: String = "",
+        scheduledAtMs: Long = 0L,
+        targetAudience: String = "all",
+        targetUserId: String = ""
+    ): Result<GlobalAnnouncement> = runCatching {
+        val actorUid = requireUid()
+        val cleanTitleEn = titleEn.trim().take(140)
+        val cleanTitleBn = titleBn.trim().ifBlank { cleanTitleEn }.take(140)
+        val cleanBodyEn = bodyEn.trim().take(1000)
+        val cleanBodyBn = bodyBn.trim().ifBlank { cleanBodyEn }.take(1000)
+        val safeCat = category.trim().ifBlank { "announcements" }
+        val safeLink = deepLink.trim()
+        val safeAudience = if (targetAudience == "user") "user" else "all"
+        val resolvedTargetUids = resolveTargetUids(safeAudience, targetUserId)
+        val resolvedSingleTargetUid = if (safeAudience == "user") resolvedTargetUids.firstOrNull().orEmpty() else ""
+
+        val nowMs = System.currentTimeMillis()
+        val isScheduledFuture = scheduledAtMs > nowMs + 2_000L
+        val status = if (isScheduledFuture) "scheduled" else "sent"
 
         val noticeRef = db.collection("notifications").document()
-        noticeRef.set(
+        val docData = mutableMapOf<String, Any>(
+            "titleEn" to cleanTitleEn,
+            "titleBn" to cleanTitleBn,
+            "bodyEn" to cleanBodyEn,
+            "bodyBn" to cleanBodyBn,
+            "category" to safeCat,
+            "deepLink" to safeLink,
+            "status" to status,
+            "targetAudience" to safeAudience,
+            "targetUserId" to resolvedSingleTargetUid,
+            "scheduledAtMs" to if (isScheduledFuture) scheduledAtMs else 0L,
+            "sentAtMs" to if (isScheduledFuture) 0L else nowMs,
+            "deliveredCount" to 0L,
+            "createdBy" to (auth.currentUser?.email ?: actorUid),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        noticeRef.set(docData).await()
+
+        var delivered = 0
+        if (!isScheduledFuture) {
+            delivered = fanOutNotificationToUsers(
+                noticeId = noticeRef.id,
+                titleEn = cleanTitleEn,
+                titleBn = cleanTitleBn,
+                bodyEn = cleanBodyEn,
+                bodyBn = cleanBodyBn,
+                category = safeCat,
+                deepLink = safeLink,
+                targetUids = resolvedTargetUids
+            )
+            noticeRef.update(
+                mapOf(
+                    "deliveredCount" to delivered.toLong(),
+                    "sentAtMs" to nowMs,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+        GlobalAnnouncement(
+            id = noticeRef.id,
+            titleEn = cleanTitleEn,
+            titleBn = cleanTitleBn,
+            bodyEn = cleanBodyEn,
+            bodyBn = cleanBodyBn,
+            category = safeCat,
+            deepLink = safeLink.ifBlank { null },
+            status = status,
+            targetAudience = safeAudience,
+            targetUserId = resolvedSingleTargetUid,
+            scheduledAtMs = if (isScheduledFuture) scheduledAtMs else 0L,
+            sentAtMs = if (isScheduledFuture) 0L else nowMs,
+            deliveredCount = delivered.toLong()
+        )
+    }
+
+    suspend fun editNotification(
+        notificationId: String,
+        titleEn: String,
+        titleBn: String,
+        bodyEn: String,
+        bodyBn: String,
+        category: String = "announcements",
+        deepLink: String = "",
+        scheduledAtMs: Long = 0L,
+        forceSendNow: Boolean = false
+    ): Result<GlobalAnnouncement> = runCatching {
+        requireUid()
+        val ref = db.collection("notifications").document(notificationId)
+        val existingSnap = ref.get().await()
+        require(existingSnap.exists()) { "Notification not found" }
+
+        val existingStatus = existingSnap.getString("status") ?: "sent"
+        val safeAudience = existingSnap.getString("targetAudience") ?: "all"
+        val existingTargetUid = existingSnap.getString("targetUserId").orEmpty()
+
+        val cleanTitleEn = titleEn.trim().take(140)
+        val cleanTitleBn = titleBn.trim().ifBlank { cleanTitleEn }.take(140)
+        val cleanBodyEn = bodyEn.trim().take(1000)
+        val cleanBodyBn = bodyBn.trim().ifBlank { cleanBodyEn }.take(1000)
+        val safeCat = category.trim().ifBlank { "announcements" }
+        val safeLink = deepLink.trim()
+        val nowMs = System.currentTimeMillis()
+
+        val nextStatus = when {
+            forceSendNow -> "sent"
+            existingStatus == "sent" -> "sent"
+            scheduledAtMs > nowMs + 2_000L -> "scheduled"
+            else -> "sent"
+        }
+        val nextScheduledAtMs = if (nextStatus == "scheduled") scheduledAtMs else 0L
+        val nextSentAtMs = if (nextStatus == "sent") (existingSnap.getLong("sentAtMs")?.takeIf { it > 0L } ?: nowMs) else 0L
+
+        ref.update(
             mapOf(
                 "titleEn" to cleanTitleEn,
                 "titleBn" to cleanTitleBn,
                 "bodyEn" to cleanBodyEn,
                 "bodyBn" to cleanBodyBn,
-                "category" to "announcements",
-                "status" to "sent",
-                "createdAt" to FieldValue.serverTimestamp()
+                "category" to safeCat,
+                "deepLink" to safeLink,
+                "status" to nextStatus,
+                "scheduledAtMs" to nextScheduledAtMs,
+                "sentAtMs" to nextSentAtMs,
+                "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
 
-        val users = db.collection("users").get().await().documents
-        var delivered = 0
-        users.chunked(400).forEach { chunk ->
-            val batch = db.batch()
-            chunk.forEach { userDoc ->
-                val itemRef = db.collection("user_notifications")
-                    .document(userDoc.id)
-                    .collection("items")
-                    .document(noticeRef.id)
-                batch.set(
-                    itemRef,
-                    mapOf(
-                        "titleEn" to cleanTitleEn,
-                        "titleBn" to cleanTitleBn,
-                        "bodyEn" to cleanBodyEn,
-                        "bodyBn" to cleanBodyBn,
-                        "category" to "announcements",
-                        "read" to false,
-                        "archived" to false,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                delivered++
-            }
-            batch.commit().await()
+        var delivered = (existingSnap.getLong("deliveredCount") ?: 0L).toInt()
+        if (nextStatus == "sent") {
+            val uids = resolveTargetUids(safeAudience, existingTargetUid)
+            delivered = fanOutNotificationToUsers(
+                noticeId = notificationId,
+                titleEn = cleanTitleEn,
+                titleBn = cleanTitleBn,
+                bodyEn = cleanBodyEn,
+                bodyBn = cleanBodyBn,
+                category = safeCat,
+                deepLink = safeLink,
+                targetUids = uids
+            )
+            ref.update("deliveredCount", delivered.toLong()).await()
         }
-        delivered
+
+        GlobalAnnouncement(
+            id = notificationId,
+            titleEn = cleanTitleEn,
+            titleBn = cleanTitleBn,
+            bodyEn = cleanBodyEn,
+            bodyBn = cleanBodyBn,
+            category = safeCat,
+            deepLink = safeLink.ifBlank { null },
+            status = nextStatus,
+            targetAudience = safeAudience,
+            targetUserId = existingTargetUid,
+            scheduledAtMs = nextScheduledAtMs,
+            sentAtMs = nextSentAtMs,
+            deliveredCount = delivered.toLong()
+        )
+    }
+
+    suspend fun deleteNotification(notificationId: String): Result<Unit> = runCatching {
+        requireUid()
+        val ref = db.collection("notifications").document(notificationId)
+        val snap = ref.get().await()
+        val safeAudience = snap.getString("targetAudience") ?: "all"
+        val targetUid = snap.getString("targetUserId").orEmpty()
+
+        val uids = if (safeAudience == "user" && targetUid.isNotBlank()) {
+            listOf(targetUid)
+        } else {
+            db.collection("users").get().await().documents.map { it.id }
+        }
+        uids.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { uid ->
+                val itemRef = db.collection("user_notifications")
+                    .document(uid)
+                    .collection("items")
+                    .document(notificationId)
+                batch.delete(itemRef)
+            }
+            runCatching { batch.commit().await() }
+        }
+        ref.delete().await()
+        runCatching { RealtimeDatabaseManager.pushEventsRef().child(notificationId).removeValue().await() }
+        Unit
+    }
+
+    suspend fun dispatchDueScheduledNotifications(): Result<List<GlobalAnnouncement>> = runCatching {
+        requireUid()
+        val nowMs = System.currentTimeMillis()
+        val scheduledSnap = db.collection("notifications")
+            .whereEqualTo("status", "scheduled")
+            .get()
+            .await()
+
+        val dueDocs = scheduledSnap.documents.filter { doc ->
+            val schedMs = doc.getLong("scheduledAtMs") ?: 0L
+            schedMs in 1L..nowMs
+        }
+        val dispatched = mutableListOf<GlobalAnnouncement>()
+        dueDocs.forEach { doc ->
+            val notice = doc.toObject(GlobalAnnouncement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: return@forEach
+            val targetUids = runCatching {
+                resolveTargetUids(notice.targetAudience, notice.targetUserId.orEmpty())
+            }.getOrDefault(emptyList())
+            val delivered = if (targetUids.isNotEmpty()) {
+                fanOutNotificationToUsers(
+                    noticeId = doc.id,
+                    titleEn = notice.titleEn,
+                    titleBn = notice.titleBn,
+                    bodyEn = notice.bodyEn,
+                    bodyBn = notice.bodyBn,
+                    category = notice.category,
+                    deepLink = notice.deepLink.orEmpty(),
+                    targetUids = targetUids
+                )
+            } else {
+                0
+            }
+            doc.reference.update(
+                mapOf(
+                    "status" to "sent",
+                    "sentAtMs" to nowMs,
+                    "deliveredCount" to delivered.toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            dispatched += notice.copy(
+                id = doc.id,
+                status = "sent",
+                sentAtMs = nowMs,
+                deliveredCount = delivered.toLong()
+            )
+        }
+        dispatched
+    }
+
+    suspend fun savePushConfig(
+        webPushVapidKey: String,
+        pushEnabled: Boolean,
+        autoDispatchScheduled: Boolean
+    ): Result<Unit> = runCatching {
+        requireUid()
+        val cleanKey = webPushVapidKey.trim()
+        require(cleanKey.length >= 20) { "Invalid Web Push VAPID certificate key" }
+        db.collection("app_config").document("push_settings").set(
+            mapOf(
+                "webPushVapidKey" to cleanKey,
+                "pushEnabled" to pushEnabled,
+                "autoDispatchScheduled" to autoDispatchScheduled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        ).await()
     }
 }

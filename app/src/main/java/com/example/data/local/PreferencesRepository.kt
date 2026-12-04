@@ -34,6 +34,7 @@ data class LocalSettings(
     val notifyAnnouncements: Boolean = true,
     val notifySupport: Boolean = true,
     val quietHoursEnabled: Boolean = false,
+    val pushPermissionPrompted: Boolean = false,
     val rememberMe: Boolean = false,
     val savedEmail: String = "",
     val recentSearches: List<String> = emptyList()
@@ -65,6 +66,7 @@ class PreferencesRepository(private val context: Context) {
         val NOTIFY_ANNOUNCEMENTS = booleanPreferencesKey("notify_announcements")
         val NOTIFY_SUPPORT = booleanPreferencesKey("notify_support")
         val QUIET_HOURS = booleanPreferencesKey("quiet_hours")
+        val PUSH_PERMISSION_PROMPTED = booleanPreferencesKey("push_permission_prompted")
         val REMEMBER_ME = booleanPreferencesKey("remember_me")
         val SAVED_EMAIL = stringPreferencesKey("saved_email")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
@@ -87,6 +89,7 @@ class PreferencesRepository(private val context: Context) {
             notifyAnnouncements = prefs[Keys.NOTIFY_ANNOUNCEMENTS] ?: true,
             notifySupport = prefs[Keys.NOTIFY_SUPPORT] ?: true,
             quietHoursEnabled = prefs[Keys.QUIET_HOURS] ?: false,
+            pushPermissionPrompted = prefs[Keys.PUSH_PERMISSION_PROMPTED] ?: false,
             rememberMe = prefs[Keys.REMEMBER_ME] ?: false,
             savedEmail = prefs[Keys.SAVED_EMAIL] ?: "",
             recentSearches = (prefs[Keys.RECENT_SEARCHES] ?: "")
@@ -96,6 +99,10 @@ class PreferencesRepository(private val context: Context) {
                 .distinct()
                 .take(5)
         )
+    }
+
+    suspend fun setPushPermissionPrompted(prompted: Boolean) {
+        context.dataStore.edit { it[Keys.PUSH_PERMISSION_PROMPTED] = prompted }
     }
 
     suspend fun setLanguage(language: AppLanguage) {

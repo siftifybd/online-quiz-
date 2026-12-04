@@ -25,9 +25,14 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Refresh
@@ -74,6 +79,9 @@ import com.example.core.theme.QuizSemanticColors
 import com.example.data.model.AdminManagedUser
 import com.example.data.model.AppPublicConfig
 import com.example.data.model.DepositRequest
+import com.example.data.model.EducationalBenefit
+import com.example.data.model.PublicCouponItem
+import com.example.data.model.QuestionReportItem
 import com.example.data.model.QuizSheet
 import com.example.data.model.SubjectItem
 import com.example.data.model.SupportTicket
@@ -106,6 +114,7 @@ internal fun AdminOverviewSection(
         Text(s.quickManageTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
         val quickActions = listOf(
+            Triple(10, s.adminNotificationsTab, Icons.Rounded.NotificationsActive),
             Triple(4, s.adminUsersTab, Icons.Rounded.People),
             Triple(7, s.adminSubjectsQuizzesTab, Icons.Rounded.School),
             Triple(6, s.geminiAiStudioTab, Icons.Rounded.AutoAwesome),
@@ -367,6 +376,8 @@ internal fun AdminUsersAndRolesSection(
 internal fun AdminSubjectsAndQuizzesSection(
     subjects: List<SubjectItem>,
     quizSheets: List<QuizSheet>,
+    coupons: List<PublicCouponItem> = emptyList(),
+    benefits: List<EducationalBenefit> = emptyList(),
     isBusy: Boolean,
     onCreateSubject: (nameEn: String, nameBn: String, descriptionEn: String, order: Long) -> Unit,
     onToggleSubjectArchived: (subjectId: String, archived: Boolean) -> Unit,
@@ -385,13 +396,29 @@ internal fun AdminSubjectsAndQuizzesSection(
         optionD: String,
         correctOption: String
     ) -> Unit,
-    onToggleQuizStatus: (sheetId: String, nextStatus: String) -> Unit
+    onToggleQuizStatus: (sheetId: String, nextStatus: String) -> Unit,
+    onCreateCoupon: (code: String, desc: String, benefitType: String, targetSheetId: String, maxUses: Long) -> Unit = { _, _, _, _, _ -> },
+    onToggleCouponActive: (couponId: String, active: Boolean) -> Unit = { _, _ -> },
+    onDeleteCoupon: (couponId: String) -> Unit = {},
+    onCreateBenefit: (title: String, desc: String, pointsCost: Long, targetSheetId: String) -> Unit = { _, _, _, _ -> },
+    onToggleBenefitActive: (benefitId: String, active: Boolean) -> Unit = { _, _ -> },
+    onDeleteBenefit: (benefitId: String) -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
     var subNameEn by remember { mutableStateOf("") }
     var subNameBn by remember { mutableStateOf("") }
     var subDesc by remember { mutableStateOf("") }
+
+    var couponCode by remember { mutableStateOf("") }
+    var couponDesc by remember { mutableStateOf("") }
+    var couponMaxUses by remember { mutableStateOf("50") }
+    var couponTargetSheetId by remember { mutableStateOf("") }
+
+    var benefitTitle by remember { mutableStateOf("") }
+    var benefitDesc by remember { mutableStateOf("") }
+    var benefitCost by remember { mutableStateOf("100") }
+    var benefitTargetSheetId by remember { mutableStateOf("") }
 
     var selectedSubjectId by remember(subjects) { mutableStateOf(subjects.firstOrNull()?.id.orEmpty()) }
     var qTitleEn by remember { mutableStateOf("") }
@@ -510,15 +537,136 @@ internal fun AdminSubjectsAndQuizzesSection(
                 }
             }
         }
+
+        // Coupons Management
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.ConfirmationNumber, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(s.couponsAdminTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+                OutlinedTextField(
+                    value = couponCode,
+                    onValueChange = { couponCode = it.uppercase() },
+                    label = { Text("Coupon Code (e.g. STUDY50)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_coupon_code_input")
+                )
+                OutlinedTextField(
+                    value = couponDesc,
+                    onValueChange = { couponDesc = it },
+                    label = { Text("Description") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = couponMaxUses,
+                        onValueChange = { couponMaxUses = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Max Uses") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = couponTargetSheetId,
+                        onValueChange = { couponTargetSheetId = it.trim() },
+                        label = { Text("Sheet ID (Optional)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Button(
+                    onClick = {
+                        onCreateCoupon(
+                            couponCode,
+                            couponDesc,
+                            "pack_unlock",
+                            couponTargetSheetId,
+                            couponMaxUses.toLongOrNull() ?: 50L
+                        )
+                        couponCode = ""
+                        couponDesc = ""
+                    },
+                    enabled = !isBusy && couponCode.trim().length >= 3,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_create_coupon_btn")
+                ) { Text("Create Coupon") }
+            }
+        }
+
+        coupons.forEach { cp ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(cp.code, fontWeight = FontWeight.Bold)
+                        Text("${cp.descriptionEn.ifBlank { cp.benefitType }} • ${cp.usedCount}/${cp.maxUses}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = cp.active, onCheckedChange = { onToggleCouponActive(cp.id, it) })
+                    IconButton(onClick = { onDeleteCoupon(cp.id) }, enabled = !isBusy) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+
+        // Educational Benefits Management
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.CardGiftcard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(s.benefitsAdminTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+                OutlinedTextField(benefitTitle, { benefitTitle = it }, label = { Text("Benefit Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(benefitDesc, { benefitDesc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = benefitCost,
+                        onValueChange = { benefitCost = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Points Cost") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(benefitTargetSheetId, { benefitTargetSheetId = it.trim() }, label = { Text("Sheet ID (Optional)") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Button(
+                    onClick = {
+                        onCreateBenefit(benefitTitle, benefitDesc, benefitCost.toLongOrNull() ?: 100L, benefitTargetSheetId)
+                        benefitTitle = ""
+                        benefitDesc = ""
+                    },
+                    enabled = !isBusy && benefitTitle.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().testTag("admin_create_benefit_btn")
+                ) { Text("Add Learning Benefit") }
+            }
+        }
+
+        benefits.forEach { ben ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(ben.titleEn, fontWeight = FontWeight.Bold)
+                        Text("${ben.pointsCost} pts • ${ben.descriptionEn}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = ben.active, onCheckedChange = { onToggleBenefitActive(ben.id, it) })
+                    IconButton(onClick = { onDeleteBenefit(ben.id) }, enabled = !isBusy) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
 internal fun AdminSupportAndNoticesSection(
     supportTickets: List<SupportTicket>,
+    questionReports: List<QuestionReportItem> = emptyList(),
     isBusy: Boolean,
     onReplyTicket: (ticket: SupportTicket, replyText: String, nextStatus: String) -> Unit,
-    onPublishAnnouncement: (titleEn: String, titleBn: String, bodyEn: String, bodyBn: String) -> Unit
+    onPublishAnnouncement: (titleEn: String, titleBn: String, bodyEn: String, bodyBn: String) -> Unit,
+    onUpdateReportStatus: (reportId: String, nextStatus: String) -> Unit = { _, _ -> },
+    onJumpToPushCenter: () -> Unit = {}
 ) {
     val s = strings()
     var noticeTitle by remember { mutableStateOf("") }
@@ -527,9 +675,14 @@ internal fun AdminSupportAndNoticesSection(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(s.publishNoticeBtn, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(s.publishNoticeBtn, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = onJumpToPushCenter) {
+                        Text(s.pushScheduleTitle)
+                    }
                 }
                 OutlinedTextField(noticeTitle, { noticeTitle = it }, label = { Text("Announcement Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(noticeBody, { noticeBody = it }, label = { Text("Announcement Message") }, minLines = 2, modifier = Modifier.fillMaxWidth())
@@ -542,6 +695,42 @@ internal fun AdminSupportAndNoticesSection(
                     enabled = !isBusy && noticeTitle.isNotBlank() && noticeBody.isNotBlank(),
                     modifier = Modifier.fillMaxWidth().testTag("admin_publish_notice_btn")
                 ) { Text(s.publishNoticeBtn) }
+            }
+        }
+
+        if (questionReports.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.Flag, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                Text("${s.questionReportsTitle} (${questionReports.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+            questionReports.forEach { report ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Q#${report.questionId.take(10)} • Sheet ${report.sheetId.take(8)}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            StatusBadge(
+                                label = report.status.uppercase(),
+                                containerColor = if (report.status == "resolved") QuizSemanticColors.Correct.copy(alpha = 0.16f) else MaterialTheme.colorScheme.errorContainer,
+                                contentColor = if (report.status == "resolved") QuizSemanticColors.Correct else MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        Text(report.reason, style = MaterialTheme.typography.bodySmall)
+                        if (report.status != "resolved") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onUpdateReportStatus(report.id, "reviewed") },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(s.markReviewedBtn) }
+                                Button(
+                                    onClick = { onUpdateReportStatus(report.id, "resolved") },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.weight(1f).testTag("resolve_report_${report.id}")
+                                ) { Text(s.markResolvedBtn) }
+                            }
+                        }
+                    }
+                }
             }
         }
 

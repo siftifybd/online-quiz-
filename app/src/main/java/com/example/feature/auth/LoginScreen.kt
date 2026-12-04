@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -43,18 +43,14 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.common.dismissFocusAndTextToolbar
 import com.example.core.localization.AppLanguage
-import com.example.core.localization.LocalAppLanguage
 import com.example.core.localization.strings
 import com.example.core.theme.AcademicDisplayFont
 import com.example.data.model.BannerItem
@@ -76,58 +72,44 @@ fun LoginScreen(
     onNavigateToRegister: () -> Unit
 ) {
     val s = strings()
-    val currentLang = LocalAppLanguage.current
     val focusManager = LocalFocusManager.current
     val textToolbar = LocalTextToolbar.current
     val scrollState = rememberScrollState()
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(AuthPalette.SheetWhite)
-            .testTag("login_screen"),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        // Upper cosmic purple/blue hero backdrop extending seamlessly behind status bar and rounded top corners
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(360.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            AuthPalette.DeepNavy,
-                            AuthPalette.MidnightPurple,
-                            AuthPalette.RoyalViolet,
-                            AuthPalette.ElectricBlue
-                        )
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        AuthPalette.DeepNavy,
+                        AuthPalette.MidnightPurple,
+                        AuthPalette.RoyalViolet,
+                        AuthPalette.ElectricBlue
                     )
                 )
-        )
+            )
+            .testTag("login_screen")
+    ) {
+        val isCompactHeight = maxHeight < 680.dp
+
         Column(
             modifier = Modifier
                 .widthIn(max = 540.dp)
                 .fillMaxSize()
-                .verticalScroll(scrollState)
-                .imePadding(),
+                .align(Alignment.TopCenter),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Hero Header Section
+            // LOCKED HEADER & SLIDER SECTION (stays pinned at the top while form scrolls)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                AuthPalette.DeepNavy,
-                                AuthPalette.MidnightPurple,
-                                AuthPalette.RoyalViolet,
-                                AuthPalette.ElectricBlue
-                            )
-                        )
-                    )
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(
+                        horizontal = 20.dp,
+                        vertical = if (isCompactHeight) 6.dp else 10.dp
+                    )
+                    .testTag("login_locked_header"),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 AuthLanguageTopToggle(
@@ -136,33 +118,70 @@ fun LoginScreen(
                     testTagPrefix = "login"
                 )
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(if (isCompactHeight) 6.dp else 8.dp))
 
                 AuthHeroSlider(
                     banners = authBanners,
+                    compact = isCompactHeight,
+                    isRegister = false,
                     modifier = Modifier.testTag("auth_hero_slider")
                 )
-
-                Spacer(Modifier.height(6.dp))
             }
 
-            // Rounded White Form Container + Bottom Wave Decoration
+            // INDEPENDENTLY SCROLLABLE PREMIUM FORM SHEET
             Surface(
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
                 color = AuthPalette.SheetWhite,
-                modifier = Modifier.fillMaxWidth()
+                shadowElevation = 14.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .imePadding()
+                        .testTag("login_form_scroll"),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 10.dp, bottom = 2.dp)
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(AuthPalette.InputBorder)
+                    )
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = s.signInTitle,
+                                fontFamily = AcademicDisplayFont,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = if (isCompactHeight) 18.sp else 20.sp,
+                                color = AuthPalette.TitleNavy,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = s.loginHeroSubtitle,
+                                fontSize = 12.5.sp,
+                                color = AuthPalette.MutedPlaceholder,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
                         AuthStatusBanner(
                             errorMessage = uiState.bannerError,
                             successMessage = uiState.bannerSuccess

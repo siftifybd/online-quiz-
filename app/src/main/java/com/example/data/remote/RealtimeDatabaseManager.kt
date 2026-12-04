@@ -91,6 +91,12 @@ object RealtimeDatabaseManager {
     fun highScoresRef(categoryId: String, db: FirebaseDatabase = initializeDatabase()): DatabaseReference =
         db.getReference("highScores").child(categoryId)
 
+    fun fcmTokensRef(db: FirebaseDatabase = initializeDatabase()): DatabaseReference =
+        db.getReference("fcm_tokens")
+
+    fun pushEventsRef(db: FirebaseDatabase = initializeDatabase()): DatabaseReference =
+        db.getReference("push_events")
+
     const val BOOTSTRAP_SUPER_ADMIN_UID = "LLRnT87ftxSbKIFCp5iVUuFCwSr1"
 
     fun isBootstrapAdminUid(uid: String?): Boolean = uid?.trim() == BOOTSTRAP_SUPER_ADMIN_UID

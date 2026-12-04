@@ -1,17 +1,23 @@
 package com.example.feature.activity
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,9 +32,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
@@ -46,18 +54,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.common.EmptyStateView
 import com.example.core.common.ErrorStateCard
 import com.example.core.common.SkeletonCard
@@ -66,9 +78,12 @@ import com.example.core.common.UiState
 import com.example.core.localization.LocalAppLanguage
 import com.example.core.localization.bilingualText
 import com.example.core.localization.strings
+import com.example.core.notifications.OnlineQuizMessagingService
 import com.example.core.theme.QuizSemanticColors
 import com.example.data.model.ActivityItem
 import com.example.data.model.NotificationItem
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -173,6 +188,7 @@ fun ActivityScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NotificationsScreen(
     notificationsState: UiState<List<NotificationItem>>,
@@ -180,12 +196,21 @@ fun NotificationsScreen(
     onMarkRead: (String) -> Unit,
     onMarkAllRead: (List<String>) -> Unit,
     onArchiveNotification: (String) -> Unit = {},
-    onPushPermissionGranted: () -> Unit = {}
+    onPushPermissionGranted: () -> Unit = {},
+    onSendTestPush: () -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var selectedCategory by remember { mutableStateOf("all") }
+
+    val fcmToken by OnlineQuizMessagingService.fcmTokenFlow.collectAsStateWithLifecycle()
+    val vapidKey = remember(context) { OnlineQuizMessagingService.getWebPushVapidKey(context) }
+
+    LaunchedEffect(Unit) {
+        OnlineQuizMessagingService.refreshCachedTokenState(context)
+    }
 
     val osEnabled = remember(context) {
         try {
@@ -269,34 +294,89 @@ fun NotificationsScreen(
             }
         }
 
-        if (!pushGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(s.enablePushBanner, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (pushGranted && osEnabled) MaterialTheme.colorScheme.surfaceContainer
+                    else MaterialTheme.colorScheme.primaryContainer
+                ),
+                modifier = Modifier.testTag("notif_push_status_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            if (pushGranted && osEnabled) s.pushChannelActiveDesc else s.enablePushBanner,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text(
+                        "${s.fcmTokenLabel}: ${fcmToken?.take(24)?.plus("…") ?: "Pending registration"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${s.webPushVapidLabel}: ${vapidKey.take(20)}…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!pushGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            Button(
+                                onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                modifier = Modifier.testTag("enable_push_permission_btn")
+                            ) {
                                 Text(s.enablePushBtn)
                             }
-                            OutlinedButton(onClick = ::openOsNotificationSettings) {
-                                Text(s.openOsNotifSettings)
+                        } else {
+                            Button(
+                                onClick = onSendTestPush,
+                                modifier = Modifier.testTag("test_local_push_btn")
+                            ) {
+                                Text(s.testPushBtn)
                             }
                         }
+                        OutlinedButton(
+                            onClick = {
+                                val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }.getOrDefault("")
+                                scope.launch {
+                                    OnlineQuizMessagingService.getOrFetchFcmToken(context, uid, lang.code, forceRefresh = true)
+                                }
+                            },
+                            modifier = Modifier.testTag("refresh_fcm_token_btn")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.refreshTokenBtn)
+                        }
+                        if (!fcmToken.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("fcm_token", fcmToken))
+                                    Toast.makeText(context, s.copiedToClipboardMsg, Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.testTag("copy_fcm_token_btn")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(s.copyTokenBtn)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = ::openOsNotificationSettings,
+                            modifier = Modifier.testTag("open_os_notif_settings_button")
+                        ) {
+                            Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.openOsNotifSettings)
+                        }
                     }
-                }
-            }
-        } else {
-            item {
-                OutlinedButton(
-                    onClick = ::openOsNotificationSettings,
-                    modifier = Modifier.testTag("open_os_notif_settings_button")
-                ) {
-                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(s.openOsNotifSettings)
                 }
             }
         }

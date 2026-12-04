@@ -15,6 +15,7 @@ import com.example.data.model.BannerItem
 import com.example.data.model.CategoryItem
 import com.example.data.model.DepositRequest
 import com.example.data.model.EducationalBenefit
+import com.example.data.model.FcmInstallationItem
 import com.example.data.model.GlobalAnnouncement
 import com.example.data.model.IntegrationStatusItem
 import com.example.data.model.LearningPointsAccount
@@ -22,6 +23,8 @@ import com.example.data.model.LearningPointsLedgerEntry
 import com.example.data.model.NotificationItem
 import com.example.data.model.PackUnlockItem
 import com.example.data.model.PublicCouponItem
+import com.example.data.model.PushNotificationConfig
+import com.example.data.model.QuestionReportItem
 import com.example.data.model.QuizResponse
 import com.example.data.model.QuizResult
 import com.example.data.model.QuizSession
@@ -45,6 +48,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CancellationException
@@ -219,12 +223,39 @@ class QuizRepository(
         }
     }
 
-    // --- Public App Config, Banners, Subjects, Quiz Sheets ---
+    suspend fun setFcmOptIn(enabled: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "fcmOptIn" to enabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Public App Config, Push Config, Banners, Subjects, Quiz Sheets ---
 
     fun observePublicConfig(): Flow<AppPublicConfig?> =
         db.collection("app_config").document("public_settings")
             .snapshots()
             .map { it.toObject(AppPublicConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+
+    fun observePushConfig(): Flow<PushNotificationConfig> =
+        db.collection("app_config").document("push_settings")
+            .snapshots()
+            .map { snap ->
+                snap.toObject(PushNotificationConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: PushNotificationConfig()
+            }
 
     fun observeAuthBanners(): Flow<List<BannerItem>> =
         db.collection("banners")
@@ -401,7 +432,9 @@ class QuizRepository(
             .whereEqualTo("status", "sent")
             .snapshots()
             .map { snap ->
+                val uid = auth.currentUser?.uid
                 snap.toObjects(GlobalAnnouncement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { it.targetAudience != "user" || it.targetUserId == uid }
                     .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
             }
 
@@ -1130,5 +1163,178 @@ class QuizRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    // --- Push Notifications, FCM Devices, Sliders, Coupons, Benefits & Question Reports Admin ---
+
+    fun observeAllNotificationsAdmin(): Flow<List<GlobalAnnouncement>> =
+        db.collection("notifications")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(GlobalAnnouncement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { item ->
+                        maxOf(item.scheduledAtMs, item.sentAtMs, item.createdAt?.toDate()?.time ?: 0L)
+                    }
+            }
+
+    fun observeFcmInstallationsAdmin(): Flow<List<FcmInstallationItem>> =
+        db.collection("fcm_installations")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(FcmInstallationItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeAllCouponsAdmin(): Flow<List<PublicCouponItem>> =
+        db.collection("coupons")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(PublicCouponItem::class.java)
+                    .sortedBy { it.code }
+            }
+
+    fun observeAllBenefitsAdmin(): Flow<List<EducationalBenefit>> =
+        db.collection("educational_benefits")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(EducationalBenefit::class.java)
+                    .sortedBy { it.pointsCost }
+            }
+
+    fun observeQuestionReportsAdmin(): Flow<List<QuestionReportItem>> =
+        db.collection("question_reports")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuestionReportItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    suspend fun updateQuestionReportStatusAdmin(reportId: String, nextStatus: String): Result<Unit> = runCatching {
+        requireUserId()
+        val safeStatus = nextStatus.takeIf { it in setOf("open", "reviewed", "resolved") } ?: "resolved"
+        db.collection("question_reports").document(reportId).update(
+            mapOf(
+                "status" to safeStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun updateBannerAdmin(
+        bannerId: String,
+        titleEn: String,
+        titleBn: String,
+        subtitleEn: String,
+        subtitleBn: String,
+        placement: String,
+        order: Long,
+        active: Boolean
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val cleanTitleEn = titleEn.trim().take(120)
+        require(cleanTitleEn.isNotEmpty()) { "Banner title cannot be empty" }
+        db.collection("banners").document(bannerId).update(
+            mapOf(
+                "titleEn" to cleanTitleEn,
+                "titleBn" to titleBn.trim().ifBlank { cleanTitleEn }.take(120),
+                "subtitleEn" to subtitleEn.trim().take(300),
+                "subtitleBn" to subtitleBn.trim().ifBlank { subtitleEn.trim() }.take(300),
+                "placement" to if (placement == "auth") "auth" else "home",
+                "order" to order,
+                "active" to active,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun toggleBannerActiveAdmin(bannerId: String, active: Boolean): Result<Unit> = runCatching {
+        requireUserId()
+        db.collection("banners").document(bannerId).update(
+            mapOf(
+                "active" to active,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun createCouponAdmin(
+        code: String,
+        descriptionEn: String,
+        descriptionBn: String,
+        benefitType: String,
+        targetSheetId: String,
+        maxUses: Long
+    ): Result<String> = runCatching {
+        requireUserId()
+        val cleanCode = code.trim().uppercase().replace(Regex("[^A-Z0-9_-]"), "").take(24)
+        require(cleanCode.length >= 3) { "Coupon code must be at least 3 characters" }
+        val docRef = db.collection("coupons").document(cleanCode)
+        docRef.set(
+            mapOf(
+                "code" to cleanCode,
+                "descriptionEn" to descriptionEn.trim().take(240),
+                "descriptionBn" to descriptionBn.trim().ifBlank { descriptionEn.trim() }.take(240),
+                "benefitType" to if (benefitType == "discount") "discount" else "pack_unlock",
+                "targetSheetId" to targetSheetId.trim(),
+                "maxUses" to maxUses.coerceAtLeast(0L),
+                "usedCount" to 0L,
+                "active" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        ).await()
+        cleanCode
+    }
+
+    suspend fun toggleCouponActiveAdmin(couponId: String, active: Boolean): Result<Unit> = runCatching {
+        requireUserId()
+        db.collection("coupons").document(couponId).update(
+            mapOf("active" to active, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+    }
+
+    suspend fun deleteCouponAdmin(couponId: String): Result<Unit> = runCatching {
+        requireUserId()
+        db.collection("coupons").document(couponId).delete().await()
+    }
+
+    suspend fun createBenefitAdmin(
+        titleEn: String,
+        titleBn: String,
+        descriptionEn: String,
+        pointsCost: Long,
+        targetSheetId: String
+    ): Result<String> = runCatching {
+        requireUserId()
+        val cleanTitle = titleEn.trim().take(120)
+        require(cleanTitle.isNotEmpty()) { "Benefit title cannot be empty" }
+        val ref = db.collection("educational_benefits").document()
+        ref.set(
+            mapOf(
+                "titleEn" to cleanTitle,
+                "titleBn" to titleBn.trim().ifBlank { cleanTitle }.take(120),
+                "descriptionEn" to descriptionEn.trim().take(300),
+                "descriptionBn" to descriptionEn.trim().take(300),
+                "pointsCost" to pointsCost.coerceAtLeast(0L),
+                "targetSheetId" to targetSheetId.trim(),
+                "active" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        ref.id
+    }
+
+    suspend fun toggleBenefitActiveAdmin(benefitId: String, active: Boolean): Result<Unit> = runCatching {
+        requireUserId()
+        db.collection("educational_benefits").document(benefitId).update(
+            mapOf("active" to active, "updatedAt" to FieldValue.serverTimestamp())
+        ).await()
+    }
+
+    suspend fun deleteBenefitAdmin(benefitId: String): Result<Unit> = runCatching {
+        requireUserId()
+        db.collection("educational_benefits").document(benefitId).delete().await()
     }
 }

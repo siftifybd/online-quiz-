@@ -408,11 +408,15 @@ service cloud.firestore {
     match /user_notifications/{userId}/items/{notificationId} {
       allow get: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
       allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow update: if isValidId(userId) && isValidId(notificationId) && isOwner(userId) &&
-                       incoming().read is bool &&
-                       incoming().archived is bool &&
-                       isValidTimestamp(incoming().updatedAt) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['read', 'archived', 'updatedAt']);
+      allow update: if isValidId(userId) && isValidId(notificationId) && (
+        isAdmin() || (
+          isOwner(userId) &&
+          incoming().read is bool &&
+          incoming().archived is bool &&
+          isValidTimestamp(incoming().updatedAt) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read', 'archived', 'updatedAt'])
+        )
+      );
       allow create, delete: if isValidId(userId) && isValidId(notificationId) && isAdmin();
     }
 

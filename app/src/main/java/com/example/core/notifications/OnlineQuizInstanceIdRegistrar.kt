@@ -26,7 +26,8 @@ class OnlineQuizInstanceIdRegistrar : ComponentRegistrar {
             .add(Dependency.required(FirebaseApp::class.java))
             .factory { container ->
                 val app = container.get(FirebaseApp::class.java)
-                SafeFirebaseInstanceIdInternal(app.applicationContext)
+                val ctx = app.applicationContext
+                SafeFirebaseInstanceIdInternal(ctx)
             }
             .build()
         return listOf(iidComponent)
@@ -68,38 +69,45 @@ class OnlineQuizInstanceIdRegistrar : ComponentRegistrar {
         private const val KEY_CACHED_FID = "fcm_cached_fid"
         private val listeners = CopyOnWriteArraySet<FirebaseInstanceIdInternal.NewTokenListener>()
 
+        private fun prefs(context: Context) =
+            (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
         fun getCachedToken(context: Context): String? {
-            return context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_CACHED_TOKEN, null)
-                ?.takeIf { it.isNotBlank() }
+            return runCatching {
+                prefs(context)
+                    .getString(KEY_CACHED_TOKEN, null)
+                    ?.takeIf { it.isNotBlank() }
+            }.getOrNull()
         }
 
         fun cacheToken(context: Context, token: String) {
             if (token.isBlank()) return
-            context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_CACHED_TOKEN, token)
-                .apply()
+            runCatching {
+                prefs(context)
+                    .edit()
+                    .putString(KEY_CACHED_TOKEN, token)
+                    .apply()
+            }
             listeners.forEach { listener ->
                 runCatching { listener.onNewToken(token) }
             }
         }
 
         fun clearCachedToken(context: Context) {
-            context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .remove(KEY_CACHED_TOKEN)
-                .apply()
+            runCatching {
+                prefs(context)
+                    .edit()
+                    .remove(KEY_CACHED_TOKEN)
+                    .apply()
+            }
         }
 
         fun getCachedInstallationId(context: Context): String {
-            return context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_CACHED_FID, "")
-                .orEmpty()
+            return runCatching {
+                prefs(context)
+                    .getString(KEY_CACHED_FID, "")
+                    .orEmpty()
+            }.getOrDefault("")
         }
     }
 }

@@ -6,6 +6,7 @@ import com.example.data.model.AdminGeneratedQuizResult
 import com.example.data.model.AdminManagedUser
 import com.example.data.model.AdminSolvedQuestionItem
 import com.example.data.model.AdminSolvedSingleQuestion
+import com.example.data.model.GlobalAnnouncement
 import com.example.data.model.LeaderboardEntry
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CancellationException
@@ -612,5 +613,65 @@ class FunctionsRepository(
         ),
         mapSuccess = { map -> (map["deliveredUsers"] as? Number)?.toInt() ?: 0 },
         fallback = { adminFallback.publishInAppNotice(titleEn, titleBn, bodyEn, bodyBn) }
+    )
+
+    suspend fun publishOrScheduleNotice(
+        titleEn: String,
+        titleBn: String,
+        bodyEn: String,
+        bodyBn: String,
+        category: String = "announcements",
+        deepLink: String = "",
+        scheduledAtMs: Long = 0L,
+        targetAudience: String = "all",
+        targetUserId: String = ""
+    ): Result<GlobalAnnouncement> = adminFallback.publishOrScheduleNotification(
+        titleEn = titleEn,
+        titleBn = titleBn,
+        bodyEn = bodyEn,
+        bodyBn = bodyBn,
+        category = category,
+        deepLink = deepLink,
+        scheduledAtMs = scheduledAtMs,
+        targetAudience = targetAudience,
+        targetUserId = targetUserId
+    )
+
+    suspend fun editNotice(
+        notificationId: String,
+        titleEn: String,
+        titleBn: String,
+        bodyEn: String,
+        bodyBn: String,
+        category: String = "announcements",
+        deepLink: String = "",
+        scheduledAtMs: Long = 0L,
+        forceSendNow: Boolean = false
+    ): Result<GlobalAnnouncement> = adminFallback.editNotification(
+        notificationId = notificationId,
+        titleEn = titleEn,
+        titleBn = titleBn,
+        bodyEn = bodyEn,
+        bodyBn = bodyBn,
+        category = category,
+        deepLink = deepLink,
+        scheduledAtMs = scheduledAtMs,
+        forceSendNow = forceSendNow
+    )
+
+    suspend fun deleteNotice(notificationId: String): Result<Unit> =
+        adminFallback.deleteNotification(notificationId)
+
+    suspend fun dispatchDueScheduledNotices(): Result<List<GlobalAnnouncement>> =
+        adminFallback.dispatchDueScheduledNotifications()
+
+    suspend fun savePushConfig(
+        webPushVapidKey: String,
+        pushEnabled: Boolean,
+        autoDispatchScheduled: Boolean
+    ): Result<Unit> = adminFallback.savePushConfig(
+        webPushVapidKey = webPushVapidKey,
+        pushEnabled = pushEnabled,
+        autoDispatchScheduled = autoDispatchScheduled
     )
 }

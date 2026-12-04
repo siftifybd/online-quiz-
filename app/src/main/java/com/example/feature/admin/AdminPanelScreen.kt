@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.School
@@ -88,7 +89,13 @@ import com.example.data.model.AppPublicConfig
 import com.example.data.model.AutoPaymentRecord
 import com.example.data.model.BannerItem
 import com.example.data.model.DepositRequest
+import com.example.data.model.EducationalBenefit
+import com.example.data.model.FcmInstallationItem
+import com.example.data.model.GlobalAnnouncement
 import com.example.data.model.IntegrationStatusItem
+import com.example.data.model.PublicCouponItem
+import com.example.data.model.PushNotificationConfig
+import com.example.data.model.QuestionReportItem
 import com.example.data.model.QuizSheet
 import com.example.data.model.SubjectItem
 import com.example.data.model.SupportTicket
@@ -187,7 +194,45 @@ fun AdminPanelScreen(
         showWalletShortcut: Boolean
     ) -> Unit = { _, _, _, _, _ -> },
     onLoginAsUser: (AdminManagedUser) -> Unit = {},
-    onSignOut: () -> Unit = {}
+    onSignOut: () -> Unit = {},
+    notifications: List<GlobalAnnouncement> = emptyList(),
+    fcmInstallations: List<FcmInstallationItem> = emptyList(),
+    pushConfig: PushNotificationConfig = PushNotificationConfig(),
+    coupons: List<PublicCouponItem> = emptyList(),
+    benefits: List<EducationalBenefit> = emptyList(),
+    questionReports: List<QuestionReportItem> = emptyList(),
+    onPublishOrScheduleNotice: (
+        titleEn: String,
+        bodyEn: String,
+        category: String,
+        deepLink: String,
+        scheduledAtMs: Long,
+        targetAudience: String,
+        targetUserId: String
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onEditNotice: (
+        notificationId: String,
+        titleEn: String,
+        bodyEn: String,
+        category: String,
+        deepLink: String,
+        scheduledAtMs: Long,
+        forceSendNow: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onPushScheduledNow: (GlobalAnnouncement) -> Unit = {},
+    onDeleteNotice: (String) -> Unit = {},
+    onDispatchDueNotices: () -> Unit = {},
+    onSavePushConfig: (webPushVapidKey: String, pushEnabled: Boolean, autoDispatchScheduled: Boolean) -> Unit = { _, _, _ -> },
+    onSendTestPush: () -> Unit = {},
+    onToggleBannerActive: (bannerId: String, active: Boolean) -> Unit = { _, _ -> },
+    onUpdateBanner: (bannerId: String, title: String, subtitle: String, placement: String, order: Long, active: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onCreateCoupon: (code: String, desc: String, benefitType: String, targetSheetId: String, maxUses: Long) -> Unit = { _, _, _, _, _ -> },
+    onToggleCouponActive: (couponId: String, active: Boolean) -> Unit = { _, _ -> },
+    onDeleteCoupon: (couponId: String) -> Unit = {},
+    onCreateBenefit: (title: String, desc: String, pointsCost: Long, targetSheetId: String) -> Unit = { _, _, _, _ -> },
+    onToggleBenefitActive: (benefitId: String, active: Boolean) -> Unit = { _, _ -> },
+    onDeleteBenefit: (benefitId: String) -> Unit = {},
+    onUpdateReportStatus: (reportId: String, nextStatus: String) -> Unit = { _, _ -> }
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
@@ -211,11 +256,13 @@ fun AdminPanelScreen(
         s.geminiAiStudioTab,
         s.adminSubjectsQuizzesTab,
         s.adminSupportNoticesTab,
-        s.adminAppSettingsTab
+        s.adminAppSettingsTab,
+        s.adminNotificationsTab
     )
 
     val drawerMenuEntries: List<Triple<Int, String, ImageVector>> = listOf(
         Triple(-1, s.adminOverviewTab, Icons.Rounded.Dashboard),
+        Triple(10, s.adminNotificationsTab, Icons.Rounded.NotificationsActive),
         Triple(4, s.adminUsersTab, Icons.Rounded.People),
         Triple(7, s.adminSubjectsQuizzesTab, Icons.Rounded.School),
         Triple(6, s.geminiAiStudioTab, Icons.Rounded.AutoAwesome),
@@ -382,6 +429,16 @@ fun AdminPanelScreen(
                             onClick = { selectedTab = 4 }
                         )
                     }
+                    item(key = "kpi_notifications") {
+                        AdminOverviewChipCard(
+                            title = s.adminNotificationsTab,
+                            value = formatNumberForLanguage(notifications.size, lang),
+                            highlight = notifications.any { it.status == "scheduled" },
+                            icon = Icons.Rounded.NotificationsActive,
+                            modifier = Modifier.testTag("overview_jump_notifications"),
+                            onClick = { selectedTab = 10 }
+                        )
+                    }
                 }
 
                 ScrollableTabRow(selectedTabIndex = selectedTab.coerceAtLeast(0)) {
@@ -516,7 +573,9 @@ fun AdminPanelScreen(
                                     banners = banners,
                                     isBusy = isBusy,
                                     onCreateBanner = onCreateBanner,
-                                    onDeleteBanner = onDeleteBanner
+                                    onDeleteBanner = onDeleteBanner,
+                                    onToggleBannerActive = onToggleBannerActive,
+                                    onUpdateBanner = onUpdateBanner
                                 )
                             }
                         }
@@ -575,11 +634,19 @@ fun AdminPanelScreen(
                                 AdminSubjectsAndQuizzesSection(
                                     subjects = subjects,
                                     quizSheets = quizSheets,
+                                    coupons = coupons,
+                                    benefits = benefits,
                                     isBusy = isBusy,
                                     onCreateSubject = onCreateSubject,
                                     onToggleSubjectArchived = onToggleSubjectArchived,
                                     onCreateManualQuiz = onCreateManualQuiz,
-                                    onToggleQuizStatus = onToggleQuizStatus
+                                    onToggleQuizStatus = onToggleQuizStatus,
+                                    onCreateCoupon = onCreateCoupon,
+                                    onToggleCouponActive = onToggleCouponActive,
+                                    onDeleteCoupon = onDeleteCoupon,
+                                    onCreateBenefit = onCreateBenefit,
+                                    onToggleBenefitActive = onToggleBenefitActive,
+                                    onDeleteBenefit = onDeleteBenefit
                                 )
                             }
                         }
@@ -588,9 +655,12 @@ fun AdminPanelScreen(
                             item {
                                 AdminSupportAndNoticesSection(
                                     supportTickets = supportTickets,
+                                    questionReports = questionReports,
                                     isBusy = isBusy,
                                     onReplyTicket = onReplySupportTicket,
-                                    onPublishAnnouncement = onPublishAnnouncement
+                                    onPublishAnnouncement = onPublishAnnouncement,
+                                    onUpdateReportStatus = onUpdateReportStatus,
+                                    onJumpToPushCenter = { selectedTab = 10 }
                                 )
                             }
                         }
@@ -601,6 +671,24 @@ fun AdminPanelScreen(
                                     publicConfig = publicConfig,
                                     isBusy = isBusy,
                                     onSavePublicSettings = onSavePublicSettings
+                                )
+                            }
+                        }
+
+                        10 -> {
+                            item {
+                                AdminNotificationsCenterSection(
+                                    notifications = notifications,
+                                    installations = fcmInstallations,
+                                    pushConfig = pushConfig,
+                                    isBusy = isBusy,
+                                    onPublishOrSchedule = onPublishOrScheduleNotice,
+                                    onEditNotification = onEditNotice,
+                                    onPushScheduledNow = onPushScheduledNow,
+                                    onDeleteNotification = onDeleteNotice,
+                                    onDispatchDueNow = onDispatchDueNotices,
+                                    onSavePushConfig = onSavePushConfig,
+                                    onSendTestPush = onSendTestPush
                                 )
                             }
                         }

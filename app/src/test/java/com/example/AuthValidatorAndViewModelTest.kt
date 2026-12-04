@@ -307,12 +307,16 @@ class AuthValidatorAndViewModelTest {
         }
 
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("login_locked_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_hero_slider").assertIsDisplayed()
         composeRule.onNodeWithText(EnglishStrings.continueWithGoogle).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(EnglishStrings.continueWithFacebook).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("login_submit_button").performScrollTo().assertIsDisplayed()
+        // Slider remains locked & displayed even after scrolling to the bottom of the form sheet
+        composeRule.onNodeWithTag("auth_hero_slider").assertIsDisplayed()
 
-        // Switch to Bangla via top language toggle
-        composeRule.onNodeWithTag("login_lang_bn").performScrollTo().performClick()
+        // Switch to Bangla via locked top language toggle
+        composeRule.onNodeWithTag("login_lang_bn").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(AppLanguage.BANGLA, currentLang)
         composeRule.onNodeWithText(BanglaStrings.continueWithGoogle).performScrollTo().assertIsDisplayed()
@@ -320,6 +324,7 @@ class AuthValidatorAndViewModelTest {
         assertTrue(forgotClicked)
 
         composeRule.onNodeWithTag("login_register_link").performScrollTo().performClick()
+        composeRule.onNodeWithTag("auth_hero_slider").assertIsDisplayed()
         assertTrue(registerClicked)
     }
 
@@ -356,6 +361,8 @@ class AuthValidatorAndViewModelTest {
         }
 
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("register_locked_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_hero_slider").assertIsDisplayed()
         composeRule.onNodeWithTag("register_name_input").assertIsDisplayed()
         composeRule.onNodeWithTag("register_email_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("register_phone_input").performScrollTo().assertIsDisplayed()
@@ -363,19 +370,22 @@ class AuthValidatorAndViewModelTest {
         composeRule.onNodeWithTag("register_confirm_password_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("register_google_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("register_facebook_button").performScrollTo().assertIsDisplayed()
+        // Slider stays locked at top while form sheet scrolls
+        composeRule.onNodeWithTag("auth_hero_slider").assertIsDisplayed()
 
         // Open Terms modal
         composeRule.onNodeWithTag("register_terms_link").performScrollTo().performClick()
         composeRule.onNodeWithText(EnglishStrings.termsTitle).assertIsDisplayed()
         composeRule.onNodeWithText(EnglishStrings.confirm).performClick()
 
-        // Switch language to Bangla
-        composeRule.onNodeWithTag("register_language_toggle").performScrollTo().performClick()
+        // Switch language to Bangla via locked top selector
+        composeRule.onNodeWithTag("register_language_toggle").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(AppLanguage.BANGLA, currentLang)
         composeRule.onNodeWithText(BanglaStrings.registerButton).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_hero_slider").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("register_back_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("register_back_button").assertIsDisplayed().performClick()
         assertTrue(backClicked)
     }
 

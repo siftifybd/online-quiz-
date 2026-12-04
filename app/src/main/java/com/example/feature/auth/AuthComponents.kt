@@ -613,7 +613,8 @@ fun AuthCompactSocialButton(
 fun AuthHeroSlider(
     banners: List<BannerItem>,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    isRegister: Boolean = false
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
@@ -622,6 +623,12 @@ fun AuthHeroSlider(
     val remoteSlides = remember(banners) { banners.take(3) }
     val pageCount = if (remoteSlides.isEmpty()) 3 else remoteSlides.size
     val pagerState = rememberPagerState(pageCount = { pageCount })
+    val cardHeight = when {
+        isRegister && compact -> 114.dp
+        isRegister -> 134.dp
+        compact -> 144.dp
+        else -> 178.dp
+    }
 
     LaunchedEffect(pageCount, reduceMotion) {
         if (pageCount > 1 && !reduceMotion) {
@@ -637,25 +644,23 @@ fun AuthHeroSlider(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxWidth()
-        ) { page ->
-            if (remoteSlides.isNotEmpty()) {
-                val item = remoteSlides[page]
-                val title = bilingualText(item.titleEn, item.titleBn, lang).first
-                val sub = bilingualText(item.subtitleEn, item.subtitleBn, lang).first
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.White.copy(alpha = 0.12f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (compact) 112.dp else 145.dp)
-                    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color.White.copy(alpha = 0.09f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(cardHeight)
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                if (remoteSlides.isNotEmpty()) {
+                    val item = remoteSlides[page]
+                    val title = bilingualText(item.titleEn, item.titleBn, lang).first
+                    val sub = bilingualText(item.subtitleEn, item.subtitleBn, lang).first
+                    Box(modifier = Modifier.fillMaxSize()) {
                         if (item.imageUrl.isNotBlank()) {
                             AsyncImage(
                                 model = item.imageUrl,
@@ -663,176 +668,266 @@ fun AuthHeroSlider(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Black.copy(alpha = 0.08f),
+                                                AuthPalette.DeepNavy.copy(alpha = 0.82f)
+                                            )
+                                        )
+                                    )
+                            )
                         } else {
-                            Box(contentAlignment = Alignment.Center) {
-                                LoginHeroIllustration()
-                            }
+                            LoginHeroIllustration(
+                                illustrationHeight = cardHeight,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                AuthPalette.DeepNavy.copy(alpha = 0.65f)
+                                            )
+                                        )
+                                    )
+                            )
                         }
-                    }
-                    Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
-                    Text(
-                        text = title.ifBlank { "${s.brandOnline} ${s.brandQuiz}" },
-                        fontFamily = AcademicDisplayFont,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = if (compact) 19.sp else 24.sp,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (sub.isNotBlank()) {
-                        Text(
-                            text = sub,
-                            color = Color(0xFFE6E9FF),
-                            fontSize = if (compact) 12.sp else 13.sp,
-                            textAlign = TextAlign.Center,
-                            maxLines = if (compact) 1 else 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            } else {
-                when (page) {
-                    0 -> if (compact) {
                         Column(
                             modifier = Modifier
+                                .align(Alignment.BottomStart)
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            RegisterHeroHeader()
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            LoginHeroIllustration()
-                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = buildAnnotatedString {
-                                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
-                                        append(s.brandOnline)
-                                        append(" ")
-                                    }
-                                    withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.ExtraBold)) {
-                                        append(s.brandQuiz)
-                                    }
-                                },
+                                text = title.ifBlank { "${s.brandOnline} ${s.brandQuiz}" },
                                 fontFamily = AcademicDisplayFont,
-                                fontSize = 31.sp,
-                                lineHeight = 36.sp,
-                                textAlign = TextAlign.Center
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = if (compact || isRegister) 17.sp else 20.sp,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = buildAnnotatedString {
-                                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
-                                        append(s.mottoLearn)
-                                        append("  •  ")
-                                    }
-                                    withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.Bold)) {
-                                        append(s.mottoPractice)
-                                    }
-                                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
-                                        append("  •  ")
-                                        append(s.mottoEarn)
-                                    }
-                                },
-                                fontFamily = AcademicDisplayFont,
-                                fontSize = 14.5.sp,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = s.loginHeroSubtitle,
-                                color = Color(0xFFE6E9FF),
-                                fontSize = 13.5.sp,
-                                lineHeight = 19.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
-                        }
-                    }
-                    1 -> Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = if (compact) 6.dp else 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = AuthPalette.GoldAccent.copy(alpha = 0.22f),
-                            modifier = Modifier.size(if (compact) 54.dp else 72.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.EmojiEvents,
-                                    contentDescription = null,
-                                    tint = AuthPalette.GoldAccent,
-                                    modifier = Modifier.size(if (compact) 30.dp else 38.dp)
+                            if (sub.isNotBlank()) {
+                                Text(
+                                    text = sub,
+                                    color = Color(0xFFE6E9FF),
+                                    fontSize = if (compact || isRegister) 11.5.sp else 12.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        Text(
-                            text = "${s.featuredQuizzes} & ${s.leaderboardTitle}",
-                            fontFamily = AcademicDisplayFont,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = if (compact) 20.sp else 25.sp,
-                            color = Color.White,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = s.topPerformersSubtitle,
-                            color = Color(0xFFE6E9FF),
-                            fontSize = if (compact) 12.5.sp else 13.5.sp,
-                            lineHeight = 18.sp,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 20.dp)
-                        )
                     }
-                    else -> Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = if (compact) 6.dp else 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xFF10B981).copy(alpha = 0.24f),
-                            modifier = Modifier.size(if (compact) 54.dp else 72.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AccountBalanceWallet,
-                                    contentDescription = null,
-                                    tint = Color(0xFF6EE7B7),
-                                    modifier = Modifier.size(if (compact) 30.dp else 38.dp)
+                } else {
+                    when (page) {
+                        0 -> if (isRegister) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = AuthPalette.GoldAccent.copy(alpha = 0.20f),
+                                    border = BorderStroke(1.dp, AuthPalette.GoldAccent.copy(alpha = 0.45f)),
+                                    modifier = Modifier.size(if (compact) 56.dp else 64.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.EmojiEvents,
+                                            contentDescription = null,
+                                            tint = AuthPalette.GoldAccent,
+                                            modifier = Modifier.size(if (compact) 30.dp else 34.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
+                                                append(s.brandOnline)
+                                                append(" ")
+                                            }
+                                            withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.ExtraBold)) {
+                                                append(s.brandQuiz)
+                                            }
+                                        },
+                                        fontFamily = AcademicDisplayFont,
+                                        fontSize = if (compact) 21.sp else 24.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${s.joinQuizRevolutionPrefix} ${s.joinQuizRevolutionHighlight}",
+                                        color = Color(0xFFE6E9FF),
+                                        fontSize = 12.5.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.White.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = "${s.mottoLearn} • ${s.mottoPractice} • ${s.mottoEarn}",
+                                            color = AuthPalette.GoldAccent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp, vertical = if (compact) 8.dp else 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                LoginHeroIllustration(
+                                    illustrationHeight = if (compact) 68.dp else 88.dp
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
+                                            append(s.brandOnline)
+                                            append(" ")
+                                        }
+                                        withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.ExtraBold)) {
+                                            append(s.brandQuiz)
+                                        }
+                                    },
+                                    fontFamily = AcademicDisplayFont,
+                                    fontSize = if (compact) 21.sp else 25.sp,
+                                    lineHeight = if (compact) 24.sp else 28.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                            append(s.mottoLearn)
+                                            append("  •  ")
+                                        }
+                                        withStyle(SpanStyle(color = AuthPalette.GoldAccent, fontWeight = FontWeight.Bold)) {
+                                            append(s.mottoPractice)
+                                        }
+                                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                            append("  •  ")
+                                            append(s.mottoEarn)
+                                        }
+                                    },
+                                    fontFamily = AcademicDisplayFont,
+                                    fontSize = if (compact) 12.sp else 13.sp,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
-                        Text(
-                            text = "${s.navWallet} & ${s.playQuizEarnTitle}",
-                            fontFamily = AcademicDisplayFont,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = if (compact) 20.sp else 25.sp,
-                            color = Color.White,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = "bKash • Nagad • Rocket • Upay  •  ${s.verifiedByFirebaseLabel}",
-                            color = Color(0xFFE6E9FF),
-                            fontSize = if (compact) 12.5.sp else 13.5.sp,
-                            lineHeight = 18.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 20.dp)
-                        )
+                        1 -> Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = AuthPalette.GoldAccent.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, AuthPalette.GoldAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier.size(if (compact || isRegister) 54.dp else 66.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.EmojiEvents,
+                                        contentDescription = null,
+                                        tint = AuthPalette.GoldAccent,
+                                        modifier = Modifier.size(if (compact || isRegister) 28.dp else 36.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "${s.featuredQuizzes} & ${s.leaderboardTitle}",
+                                    fontFamily = AcademicDisplayFont,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = if (compact || isRegister) 17.sp else 20.sp,
+                                    color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = s.topPerformersSubtitle,
+                                    color = Color(0xFFE6E9FF),
+                                    fontSize = if (compact || isRegister) 12.sp else 13.sp,
+                                    lineHeight = 17.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        else -> Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFF10B981).copy(alpha = 0.24f),
+                                border = BorderStroke(1.dp, Color(0xFF6EE7B7).copy(alpha = 0.45f)),
+                                modifier = Modifier.size(if (compact || isRegister) 54.dp else 66.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccountBalanceWallet,
+                                        contentDescription = null,
+                                        tint = Color(0xFF6EE7B7),
+                                        modifier = Modifier.size(if (compact || isRegister) 28.dp else 36.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "${s.navWallet} & ${s.playQuizEarnTitle}",
+                                    fontFamily = AcademicDisplayFont,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = if (compact || isRegister) 17.sp else 20.sp,
+                                    color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "bKash • Nagad • Rocket • Upay  •  ${s.verifiedByFirebaseLabel}",
+                                    color = Color(0xFFE6E9FF),
+                                    fontSize = if (compact || isRegister) 12.sp else 13.sp,
+                                    lineHeight = 17.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -848,10 +943,10 @@ fun AuthHeroSlider(
                 val selected = pagerState.currentPage == idx
                 Box(
                     modifier = Modifier
-                        .width(if (selected) 20.dp else 7.dp)
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.42f))
+                        .width(if (selected) 22.dp else 7.dp)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (selected) AuthPalette.GoldAccent else Color.White.copy(alpha = 0.40f))
                         .clickable {
                             scope.launch { pagerState.animateScrollToPage(idx) }
                         }

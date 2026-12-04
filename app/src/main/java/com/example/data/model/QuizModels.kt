@@ -281,7 +281,14 @@ data class GlobalAnnouncement(
     val category: String = "announcements",
     val deepLink: String? = null,
     val status: String = "sent",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val targetAudience: String = "all",
+    val targetUserId: String? = null,
+    val scheduledAtMs: Long = 0L,
+    val sentAtMs: Long = 0L,
+    val deliveredCount: Long = 0L,
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep
@@ -643,5 +650,42 @@ data class AdminManagedUser(
     val emailVerified: Boolean = false,
     val disabled: Boolean = false,
     val createdAtMs: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class QuestionReportItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val questionId: String = "",
+    val sheetId: String = "",
+    val sessionId: String = "",
+    val reason: String = "",
+    val status: String = "open",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FcmInstallationItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val token: String = "",
+    val platform: String = "android",
+    val language: String = "en",
+    val webPushVapidKey: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PushNotificationConfig(
+    @DocumentId val id: String = "push_settings",
+    val webPushVapidKey: String = "BCX3txyGs6unrrcvgk0est6SN7C80YlXBARWgrATafgPz7LUV0H2Pi4SM-rWiipjcQWdV7iiJX9btBAgwV7ptgo",
+    val pushEnabled: Boolean = true,
+    val autoDispatchScheduled: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

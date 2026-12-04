@@ -1,7 +1,11 @@
 package com.example.core.navigation
 
+import android.Manifest
 import android.app.Activity
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -108,9 +112,11 @@ import com.example.feature.results.ResultDetailScreen
 import com.example.feature.results.ResultsDashboardScreen
 import com.example.feature.support.SupportChatScreen
 import com.example.feature.support.SupportTicketsScreen
+import com.example.core.localization.bilingualText
 import com.example.feature.wallet.WalletScreen
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 private object Routes {
     const val HOME = "home"
@@ -405,10 +411,39 @@ private fun AuthenticatedAppShell(
     val profileState by appViewModel.userProfile.collectAsStateWithLifecycle()
     val profile = (profileState as? UiState.Success)?.data
 
-    // Register FCM token cleanly only when signed in AND the user has opted into push notifications
-    LaunchedEffect(currentUserId, settings.language, profile?.fcmOptIn) {
-        if (profile?.fcmOptIn == true) {
-            OnlineQuizMessagingService.syncFcmTokenIfEligible(context, currentUserId, settings.language.code)
+    // Automatically request Android 13+ notification permission once when signed in, then register FCM token
+    val pushPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        scope.launch { preferencesRepository.setPushPermissionPrompted(true) }
+        if (granted) {
+            appViewModel.setFcmOptIn(true)
+            scope.launch {
+                OnlineQuizMessagingService.syncFcmTokenIfEligible(
+                    context = context,
+                    userId = currentUserId,
+                    language = settings.language.code,
+                    forceRetry = true
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(currentUserId, settings.pushPermissionPrompted) {
+        if (!isStudentPreviewMode) {
+            OnlineQuizMessagingService.ensurePushChannel(context)
+            val alreadyGranted = OnlineQuizMessagingService.isPushPermissionGranted(context)
+            if (alreadyGranted) {
+                if (profile?.fcmOptIn == false) appViewModel.setFcmOptIn(true)
+                OnlineQuizMessagingService.syncFcmTokenIfEligible(
+                    context = context,
+                    userId = currentUserId,
+                    language = settings.language.code,
+                    forceRetry = false
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !settings.pushPermissionPrompted) {
+                pushPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 
@@ -452,11 +487,56 @@ private fun AuthenticatedAppShell(
     val allSubjectsAdmin by appViewModel.allSubjectsAdmin.collectAsStateWithLifecycle()
     val allQuizSheetsAdmin by appViewModel.allQuizSheetsAdmin.collectAsStateWithLifecycle()
     val allSupportTicketsAdmin by appViewModel.allSupportTicketsAdmin.collectAsStateWithLifecycle()
+    val pushConfig by appViewModel.pushConfig.collectAsStateWithLifecycle()
+    val allNotificationsAdmin by appViewModel.allNotificationsAdmin.collectAsStateWithLifecycle()
+    val fcmInstallationsAdmin by appViewModel.fcmInstallationsAdmin.collectAsStateWithLifecycle()
+    val allCouponsAdmin by appViewModel.allCouponsAdmin.collectAsStateWithLifecycle()
+    val allBenefitsAdmin by appViewModel.allBenefitsAdmin.collectAsStateWithLifecycle()
+    val questionReportsAdmin by appViewModel.questionReportsAdmin.collectAsStateWithLifecycle()
     val exportedDataSummary by appViewModel.exportedDataSummary.collectAsStateWithLifecycle()
     val leaderboardState by appViewModel.leaderboardState.collectAsStateWithLifecycle()
     val uploadProgress by appViewModel.uploadProgress.collectAsStateWithLifecycle()
     val actionMessage by appViewModel.actionMessage.collectAsStateWithLifecycle()
     val isBusy by appViewModel.isBusy.collectAsStateWithLifecycle()
+
+    // Real-time OS Push trigger whenever new unread notifications arrive for the active user
+    LaunchedEffect(notificationsState, settings, pushConfig.pushEnabled, isStudentPreviewMode) {
+        if (isStudentPreviewMode || !pushConfig.pushEnabled) return@LaunchedEffect
+        val list = (notificationsState as? UiState.Success)?.data.orEmpty()
+        if (list.isEmpty()) return@LaunchedEffect
+        val nowMs = System.currentTimeMillis()
+        val recentWindowMs = 15L * 60L * 1000L
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val inQuietHours = settings.quietHoursEnabled && (hour >= 22 || hour < 7)
+        if (inQuietHours) return@LaunchedEffect
+
+        list.filter { !it.read && !it.archived }
+            .filter { item ->
+                val itemMs = item.updatedAt?.toDate()?.time ?: item.createdAt?.toDate()?.time ?: 0L
+                itemMs == 0L || (nowMs - itemMs) <= recentWindowMs
+            }
+            .filter { item ->
+                when (item.category) {
+                    "exams" -> settings.notifyExams
+                    "results" -> settings.notifyResults
+                    "support" -> settings.notifySupport
+                    else -> settings.notifyAnnouncements
+                }
+            }
+            .forEach { item ->
+                val (title, _) = bilingualText(item.titleEn, item.titleBn, settings.language)
+                val (body, _) = bilingualText(item.bodyEn, item.bodyBn, settings.language)
+                OnlineQuizMessagingService.showSystemPushNotification(
+                    context = context,
+                    notificationId = item.id,
+                    title = title,
+                    body = body,
+                    category = item.category,
+                    deepLink = item.deepLink ?: "notifications",
+                    bypassDedup = false
+                )
+            }
+    }
 
     val focusManager = LocalFocusManager.current
     val textToolbar = LocalTextToolbar.current
@@ -547,7 +627,52 @@ private fun AuthenticatedAppShell(
                         onPublishAnnouncement = appViewModel::publishAnnouncementAdmin,
                         onSavePublicSettings = appViewModel::updateAppPublicConfigAdmin,
                         onLoginAsUser = appViewModel::loginAsStudentUser,
-                        onSignOut = onSignOut
+                        onSignOut = onSignOut,
+                        notifications = allNotificationsAdmin,
+                        fcmInstallations = fcmInstallationsAdmin,
+                        pushConfig = pushConfig,
+                        coupons = allCouponsAdmin,
+                        benefits = allBenefitsAdmin,
+                        questionReports = questionReportsAdmin,
+                        onPublishOrScheduleNotice = { title, body, category, deepLink, schedMs, aud, targetUid ->
+                            appViewModel.publishOrScheduleNoticeAdmin(
+                                titleEn = title,
+                                bodyEn = body,
+                                category = category,
+                                deepLink = deepLink,
+                                scheduledAtMs = schedMs,
+                                targetAudience = aud,
+                                targetUserId = targetUid,
+                                context = context
+                            )
+                        },
+                        onEditNotice = { id, title, body, category, deepLink, schedMs, forceNow ->
+                            appViewModel.editNoticeAdmin(
+                                notificationId = id,
+                                titleEn = title,
+                                bodyEn = body,
+                                category = category,
+                                deepLink = deepLink,
+                                scheduledAtMs = schedMs,
+                                forceSendNow = forceNow
+                            )
+                        },
+                        onPushScheduledNow = { notice ->
+                            appViewModel.pushScheduledNowAdmin(notice, context)
+                        },
+                        onDeleteNotice = appViewModel::deleteNoticeAdmin,
+                        onDispatchDueNotices = { appViewModel.dispatchDueScheduledNoticesNow(context) },
+                        onSavePushConfig = appViewModel::savePushConfigAdmin,
+                        onSendTestPush = { appViewModel.sendTestPushNotification(context) },
+                        onToggleBannerActive = appViewModel::toggleBannerActiveAdmin,
+                        onUpdateBanner = appViewModel::updateBannerAdmin,
+                        onCreateCoupon = appViewModel::createCouponAdmin,
+                        onToggleCouponActive = appViewModel::toggleCouponActiveAdmin,
+                        onDeleteCoupon = appViewModel::deleteCouponAdmin,
+                        onCreateBenefit = appViewModel::createBenefitAdmin,
+                        onToggleBenefitActive = appViewModel::toggleBenefitActiveAdmin,
+                        onDeleteBenefit = appViewModel::deleteBenefitAdmin,
+                        onUpdateReportStatus = appViewModel::updateQuestionReportStatusAdmin
                     )
                 }
             }
@@ -598,9 +723,13 @@ private fun AuthenticatedAppShell(
         }
     }
 
-    // Deep link handling by sheetCode
+    // Deep link handling by sheetCode or notifications
     LaunchedEffect(initialDeepLinkSheetCode, sheetsState) {
         val code = initialDeepLinkSheetCode ?: return@LaunchedEffect
+        if (code == "__notifications__") {
+            navController.navigate(Routes.NOTIFICATIONS)
+            return@LaunchedEffect
+        }
         val sheets = (sheetsState as? UiState.Success)?.data ?: return@LaunchedEffect
         val matched = sheets.firstOrNull { it.sheetCode.equals(code, ignoreCase = true) }
         if (matched != null) {
@@ -929,6 +1058,7 @@ private fun AuthenticatedAppShell(
                                 onMarkAllRead = { appViewModel.markAllNotificationsRead(it) },
                                 onArchiveNotification = { appViewModel.archiveNotification(it) },
                                 onPushPermissionGranted = {
+                                    appViewModel.setFcmOptIn(true)
                                     scope.launch {
                                         OnlineQuizMessagingService.syncFcmTokenIfEligible(
                                             context = context,
@@ -937,6 +1067,9 @@ private fun AuthenticatedAppShell(
                                             forceRetry = true
                                         )
                                     }
+                                },
+                                onSendTestPush = {
+                                    appViewModel.sendTestPushNotification(context)
                                 }
                             )
                         }
@@ -1049,6 +1182,20 @@ private fun AuthenticatedAppShell(
                                 onSetQuietHours = { en ->
                                     scope.launch { preferencesRepository.setQuietHoursEnabled(en) }
                                     syncPrefsToCloud(settings.copy(quietHoursEnabled = en))
+                                },
+                                onPushPermissionGranted = {
+                                    appViewModel.setFcmOptIn(true)
+                                    scope.launch {
+                                        OnlineQuizMessagingService.syncFcmTokenIfEligible(
+                                            context = context,
+                                            userId = currentUserId,
+                                            language = settings.language.code,
+                                            forceRetry = true
+                                        )
+                                    }
+                                },
+                                onSendTestPush = {
+                                    appViewModel.sendTestPushNotification(context)
                                 }
                             )
                         }

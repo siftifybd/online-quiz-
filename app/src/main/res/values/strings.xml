@@ -11,6 +11,10 @@
     <string name="notification_channel_id">online_quiz_updates</string>
     <string name="notification_channel_name">Exams &amp; Results</string>
     <string name="notification_channel_desc">Exam reminders, published results, and important announcements</string>
+    <string name="push_channel_id" translatable="false">online_quiz_push</string>
+    <string name="push_channel_name">Push Alerts &amp; Announcements</string>
+    <string name="push_channel_desc">Real-time push notifications from Online Quiz Admin</string>
+    <string name="firebase_web_push_vapid_key" translatable="false">BCX3txyGs6unrrcvgk0est6SN7C80YlXBARWgrATafgPz7LUV0H2Pi4SM-rWiipjcQWdV7iiJX9btBAgwV7ptgo</string>
     <!-- Replace with your real Meta Developer App ID & Client Token to activate Facebook Login -->
     <string name="facebook_app_id" translatable="false">YOUR_FACEBOOK_APP_ID</string>
     <string name="fb_login_protocol_scheme" translatable="false">fbYOUR_FACEBOOK_APP_ID</string>

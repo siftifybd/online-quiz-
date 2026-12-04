@@ -453,6 +453,35 @@ interface AppStrings {
     val studentPortalSessionBanner: String
     val backToAdminPortalBtn: String
     val adminCannotEnterUserRoleMsg: String
+    val adminNotificationsTab: String
+    val pushScheduleTitle: String
+    val sendNowLabel: String
+    val scheduleForLaterLabel: String
+    val pushScheduledBadge: String
+    val pushSentBadge: String
+    val pushNowBtn: String
+    val editNoticeTitle: String
+    val deleteNoticeBtn: String
+    val targetAudienceLabel: String
+    val targetAllUsersLabel: String
+    val targetSpecificUserLabel: String
+    val targetUidOrEmailHint: String
+    val fcmTokenLabel: String
+    val webPushVapidLabel: String
+    val registeredDevicesLabel: String
+    val testPushBtn: String
+    val refreshTokenBtn: String
+    val copyTokenBtn: String
+    val pushAutoDispatchLabel: String
+    val couponsAdminTitle: String
+    val benefitsAdminTitle: String
+    val questionReportsTitle: String
+    val markReviewedBtn: String
+    val markResolvedBtn: String
+    val editBannerTitle: String
+    val pushPermissionGrantedLabel: String
+    val pushPermissionDeniedLabel: String
+    val pushChannelActiveDesc: String
 }
 
 object EnglishStrings : AppStrings {
@@ -850,6 +879,35 @@ object EnglishStrings : AppStrings {
     override val studentPortalSessionBanner = "Student Session"
     override val backToAdminPortalBtn = "Back to Admin"
     override val adminCannotEnterUserRoleMsg = "Admin account cannot switch into User role."
+    override val adminNotificationsTab = "Notifications"
+    override val pushScheduleTitle = "Push & Schedule Studio"
+    override val sendNowLabel = "Send Immediately"
+    override val scheduleForLaterLabel = "Schedule Delivery"
+    override val pushScheduledBadge = "SCHEDULED"
+    override val pushSentBadge = "SENT"
+    override val pushNowBtn = "Push Now"
+    override val editNoticeTitle = "Edit Notification"
+    override val deleteNoticeBtn = "Delete Notification"
+    override val targetAudienceLabel = "Target Audience"
+    override val targetAllUsersLabel = "All Students"
+    override val targetSpecificUserLabel = "Specific UID / Email"
+    override val targetUidOrEmailHint = "Target Student UID or Email"
+    override val fcmTokenLabel = "Device FCM Token"
+    override val webPushVapidLabel = "Web Push Certificate (VAPID Key)"
+    override val registeredDevicesLabel = "Registered FCM Devices"
+    override val testPushBtn = "Test Push"
+    override val refreshTokenBtn = "Refresh Token"
+    override val copyTokenBtn = "Copy Token"
+    override val pushAutoDispatchLabel = "Auto-Dispatch Scheduled Push"
+    override val couponsAdminTitle = "Access Coupons"
+    override val benefitsAdminTitle = "Educational Benefits"
+    override val questionReportsTitle = "Reported Questions"
+    override val markReviewedBtn = "Reviewed"
+    override val markResolvedBtn = "Resolve"
+    override val editBannerTitle = "Edit Slider Banner"
+    override val pushPermissionGrantedLabel = "Android Push Permission Granted"
+    override val pushPermissionDeniedLabel = "Push Permission Required"
+    override val pushChannelActiveDesc = "Real-time notifications deliver directly to this phone."
 }
 
 object BanglaStrings : AppStrings {
@@ -1247,4 +1305,33 @@ object BanglaStrings : AppStrings {
     override val studentPortalSessionBanner = "স্টুডেন্ট সেশন"
     override val backToAdminPortalBtn = "অ্যাডমিনে ফিরুন"
     override val adminCannotEnterUserRoleMsg = "অ্যাডমিন অ্যাকাউন্ট ইউজার রোলে যেতে পারবে না।"
+    override val adminNotificationsTab = "নোটিফিকেশন"
+    override val pushScheduleTitle = "পুশ ও শিডিউল স্টুডিও"
+    override val sendNowLabel = "সাথে সাথে পাঠান"
+    override val scheduleForLaterLabel = "সময় নির্ধারণ (শিডিউল)"
+    override val pushScheduledBadge = "শিডিউলড"
+    override val pushSentBadge = "প্রেরিত"
+    override val pushNowBtn = "এখনই পুশ করুন"
+    override val editNoticeTitle = "নোটিফিকেশন এডিট"
+    override val deleteNoticeBtn = "নোটিফিকেশন মুছুন"
+    override val targetAudienceLabel = "প্রাপক নির্বাচন"
+    override val targetAllUsersLabel = "সকল শিক্ষার্থী"
+    override val targetSpecificUserLabel = "নির্দিষ্ট UID / ইমেইল"
+    override val targetUidOrEmailHint = "শিক্ষার্থীর UID অথবা ইমেইল লিখুন"
+    override val fcmTokenLabel = "ডিভাইস FCM টোকেন"
+    override val webPushVapidLabel = "ওয়েব পুশ সার্টিফিকেট (VAPID কী)"
+    override val registeredDevicesLabel = "নিবন্ধিত FCM ডিভাইস"
+    override val testPushBtn = "টেস্ট পুশ"
+    override val refreshTokenBtn = "টোকেন রিফ্রেশ"
+    override val copyTokenBtn = "টোকেন কপি"
+    override val pushAutoDispatchLabel = "শিডিউল্ড পুশ অটো-ডেলিভারি"
+    override val couponsAdminTitle = "অ্যাক্সেস কুপন ম্যানেজমেন্ট"
+    override val benefitsAdminTitle = "শিক্ষামূলক সুবিধা সমূহ"
+    override val questionReportsTitle = "প্রশ্ন সংক্রান্ত রিপোর্ট"
+    override val markReviewedBtn = "পর্যালোচিত"
+    override val markResolvedBtn = "সমাধান"
+    override val editBannerTitle = "স্লাইডার ব্যানার এডিট"
+    override val pushPermissionGrantedLabel = "Android পুশ পারমিশন চালু আছে"
+    override val pushPermissionDeniedLabel = "পুশ পারমিশন অনুমোদন প্রয়োজন"
+    override val pushChannelActiveDesc = "নতুন নোটিশ সরাসরি ফোনের নোটিফিকেশন বারে পৌঁছে যাবে।"
 }

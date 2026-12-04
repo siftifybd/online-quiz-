@@ -7,18 +7,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.common.UiState
 import com.example.core.common.asUiState
+import com.example.core.notifications.OnlineQuizMessagingService
 import com.example.data.model.ActivityItem
 import com.example.data.model.AdminGeneratedQuizResult
 import com.example.data.model.AdminManagedUser
 import com.example.data.model.AdminSolvedSingleQuestion
 import com.example.data.model.AppPublicConfig
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.tasks.await
 import com.example.data.model.AutoPaymentRecord
 import com.example.data.model.BannerItem
 import com.example.data.model.CategoryItem
 import com.example.data.model.DepositRequest
 import com.example.data.model.EducationalBenefit
+import com.example.data.model.FcmInstallationItem
 import com.example.data.model.GlobalAnnouncement
 import com.example.data.model.IntegrationStatusItem
 import com.example.data.model.LeaderboardEntry
@@ -27,6 +31,8 @@ import com.example.data.model.LearningPointsLedgerEntry
 import com.example.data.model.NotificationItem
 import com.example.data.model.PackUnlockItem
 import com.example.data.model.PublicCouponItem
+import com.example.data.model.PushNotificationConfig
+import com.example.data.model.QuestionReportItem
 import com.example.data.model.QuizResult
 import com.example.data.model.QuizSession
 import com.example.data.model.QuizSheet
@@ -212,6 +218,29 @@ class AppViewModel(
         .flatMapLatest { if (it) repository.observeAllSupportTicketsAdmin() else flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    val pushConfig: StateFlow<PushNotificationConfig> = repository.observePushConfig()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PushNotificationConfig())
+
+    val allNotificationsAdmin: StateFlow<List<GlobalAnnouncement>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllNotificationsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val fcmInstallationsAdmin: StateFlow<List<FcmInstallationItem>> = isAdmin
+        .flatMapLatest { if (it) repository.observeFcmInstallationsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val allCouponsAdmin: StateFlow<List<PublicCouponItem>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllCouponsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val allBenefitsAdmin: StateFlow<List<EducationalBenefit>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllBenefitsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val questionReportsAdmin: StateFlow<List<QuestionReportItem>> = isAdmin
+        .flatMapLatest { if (it) repository.observeQuestionReportsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
     private val _adminUsers = MutableStateFlow<List<AdminManagedUser>>(emptyList())
     val adminUsers: StateFlow<List<AdminManagedUser>> = _adminUsers.asStateFlow()
 
@@ -268,6 +297,18 @@ class AppViewModel(
                 isAdmin.collect { adminActive ->
                     if (adminActive && _adminUsers.value.isEmpty()) {
                         refreshAdminUsersInternal()
+                    }
+                }
+            }
+            viewModelScope.launch {
+                isAdmin.collect { adminActive ->
+                    if (adminActive) {
+                        while (isActive && isAdmin.value) {
+                            if (pushConfig.value.autoDispatchScheduled) {
+                                functionsRepository.dispatchDueScheduledNotices()
+                            }
+                            delay(15_000L)
+                        }
                     }
                 }
             }
@@ -725,14 +766,304 @@ class AppViewModel(
     }
 
     fun publishAnnouncementAdmin(titleEn: String, titleBn: String, bodyEn: String, bodyBn: String) {
+        publishOrScheduleNoticeAdmin(
+            titleEn = titleEn,
+            titleBn = titleBn,
+            bodyEn = bodyEn,
+            bodyBn = bodyBn
+        )
+    }
+
+    fun publishOrScheduleNoticeAdmin(
+        titleEn: String,
+        titleBn: String = titleEn,
+        bodyEn: String,
+        bodyBn: String = bodyEn,
+        category: String = "announcements",
+        deepLink: String = "",
+        scheduledAtMs: Long = 0L,
+        targetAudience: String = "all",
+        targetUserId: String = "",
+        context: Context? = null
+    ) {
         if (titleEn.isBlank() || bodyEn.isBlank()) return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = functionsRepository.publishInAppNotice(titleEn, titleBn, bodyEn, bodyBn)
+            val res = functionsRepository.publishOrScheduleNotice(
+                titleEn = titleEn,
+                titleBn = titleBn,
+                bodyEn = bodyEn,
+                bodyBn = bodyBn,
+                category = category,
+                deepLink = deepLink,
+                scheduledAtMs = scheduledAtMs,
+                targetAudience = targetAudience,
+                targetUserId = targetUserId
+            )
+            _isBusy.value = false
+            res.onSuccess { notice ->
+                if (notice.status == "scheduled") {
+                    _actionMessage.value = "Notification scheduled for delivery"
+                } else {
+                    if (context != null) {
+                        OnlineQuizMessagingService.showSystemPushNotification(
+                            context = context,
+                            notificationId = notice.id,
+                            title = notice.titleEn,
+                            body = notice.bodyEn,
+                            category = notice.category,
+                            deepLink = notice.deepLink,
+                            bypassDedup = true
+                        )
+                    }
+                    _actionMessage.value = "Push notification sent to ${notice.deliveredCount} users"
+                }
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Failed to send notification"
+            }
+        }
+    }
+
+    fun editNoticeAdmin(
+        notificationId: String,
+        titleEn: String,
+        titleBn: String = titleEn,
+        bodyEn: String,
+        bodyBn: String = bodyEn,
+        category: String = "announcements",
+        deepLink: String = "",
+        scheduledAtMs: Long = 0L,
+        forceSendNow: Boolean = false
+    ) {
+        if (notificationId.isBlank() || titleEn.isBlank() || bodyEn.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.editNotice(
+                notificationId = notificationId,
+                titleEn = titleEn,
+                titleBn = titleBn,
+                bodyEn = bodyEn,
+                bodyBn = bodyBn,
+                category = category,
+                deepLink = deepLink,
+                scheduledAtMs = scheduledAtMs,
+                forceSendNow = forceSendNow
+            )
             _isBusy.value = false
             _actionMessage.value = res.fold(
-                onSuccess = { count -> "Notice published to $count active users" },
-                onFailure = { it.localizedMessage ?: "Failed to publish announcement" }
+                onSuccess = {
+                    if (forceSendNow) "Scheduled notice pushed now (${it.deliveredCount} users)"
+                    else "Notification updated"
+                },
+                onFailure = { it.localizedMessage ?: "Failed to update notification" }
+            )
+        }
+    }
+
+    fun pushScheduledNowAdmin(notice: GlobalAnnouncement, context: Context? = null) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.editNotice(
+                notificationId = notice.id,
+                titleEn = notice.titleEn,
+                titleBn = notice.titleBn,
+                bodyEn = notice.bodyEn,
+                bodyBn = notice.bodyBn,
+                category = notice.category,
+                deepLink = notice.deepLink.orEmpty(),
+                scheduledAtMs = 0L,
+                forceSendNow = true
+            )
+            _isBusy.value = false
+            res.onSuccess { sent ->
+                if (context != null) {
+                    OnlineQuizMessagingService.showSystemPushNotification(
+                        context = context,
+                        notificationId = sent.id,
+                        title = sent.titleEn,
+                        body = sent.bodyEn,
+                        category = sent.category,
+                        deepLink = sent.deepLink,
+                        bypassDedup = true
+                    )
+                }
+                _actionMessage.value = "Scheduled notification pushed to ${sent.deliveredCount} users"
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Push failed"
+            }
+        }
+    }
+
+    fun deleteNoticeAdmin(notificationId: String) {
+        if (notificationId.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.deleteNotice(notificationId)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Notification deleted" },
+                onFailure = { it.localizedMessage ?: "Delete failed" }
+            )
+        }
+    }
+
+    fun dispatchDueScheduledNoticesNow(context: Context? = null) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.dispatchDueScheduledNotices()
+            _isBusy.value = false
+            res.onSuccess { list ->
+                if (context != null) {
+                    list.forEach { notice ->
+                        OnlineQuizMessagingService.showSystemPushNotification(
+                            context = context,
+                            notificationId = notice.id,
+                            title = notice.titleEn,
+                            body = notice.bodyEn,
+                            category = notice.category,
+                            deepLink = notice.deepLink,
+                            bypassDedup = true
+                        )
+                    }
+                }
+                _actionMessage.value = if (list.isEmpty()) {
+                    "No due scheduled notifications right now"
+                } else {
+                    "Dispatched ${list.size} scheduled notifications"
+                }
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Scheduler check failed"
+            }
+        }
+    }
+
+    fun savePushConfigAdmin(
+        webPushVapidKey: String,
+        pushEnabled: Boolean,
+        autoDispatchScheduled: Boolean
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.savePushConfig(webPushVapidKey, pushEnabled, autoDispatchScheduled)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Push & VAPID configuration saved" },
+                onFailure = { it.localizedMessage ?: "Failed to save push config" }
+            )
+        }
+    }
+
+    fun sendTestPushNotification(context: Context, title: String = "Online Quiz Push Test", body: String = "Firebase Push & Android notification channel are active.") {
+        val delivered = OnlineQuizMessagingService.showSystemPushNotification(
+            context = context,
+            notificationId = "test_${System.currentTimeMillis()}",
+            title = title,
+            body = body,
+            category = "announcements",
+            deepLink = "notifications",
+            bypassDedup = true
+        )
+        _actionMessage.value = if (delivered) {
+            "Push notification triggered on this device"
+        } else {
+            "Please grant Android Notification permission first"
+        }
+    }
+
+    fun setFcmOptIn(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setFcmOptIn(enabled)
+        }
+    }
+
+    fun updateQuestionReportStatusAdmin(reportId: String, nextStatus: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateQuestionReportStatusAdmin(reportId, nextStatus)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Report marked $nextStatus" },
+                onFailure = { it.localizedMessage ?: "Failed to update report" }
+            )
+        }
+    }
+
+    fun createCouponAdmin(
+        code: String,
+        descriptionEn: String,
+        benefitType: String,
+        targetSheetId: String,
+        maxUses: Long
+    ) {
+        if (code.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createCouponAdmin(code, descriptionEn, descriptionEn, benefitType, targetSheetId, maxUses)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Coupon $it created" },
+                onFailure = { it.localizedMessage ?: "Failed to create coupon" }
+            )
+        }
+    }
+
+    fun toggleCouponActiveAdmin(couponId: String, active: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.toggleCouponActiveAdmin(couponId, active)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { if (active) "Coupon activated" else "Coupon paused" },
+                onFailure = { it.localizedMessage ?: "Update failed" }
+            )
+        }
+    }
+
+    fun deleteCouponAdmin(couponId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteCouponAdmin(couponId)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Coupon deleted" },
+                onFailure = { it.localizedMessage ?: "Delete failed" }
+            )
+        }
+    }
+
+    fun createBenefitAdmin(titleEn: String, descriptionEn: String, pointsCost: Long, targetSheetId: String) {
+        if (titleEn.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createBenefitAdmin(titleEn, titleEn, descriptionEn, pointsCost, targetSheetId)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Learning benefit created" },
+                onFailure = { it.localizedMessage ?: "Failed to create benefit" }
+            )
+        }
+    }
+
+    fun toggleBenefitActiveAdmin(benefitId: String, active: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.toggleBenefitActiveAdmin(benefitId, active)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { if (active) "Benefit enabled" else "Benefit disabled" },
+                onFailure = { it.localizedMessage ?: "Update failed" }
+            )
+        }
+    }
+
+    fun deleteBenefitAdmin(benefitId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteBenefitAdmin(benefitId)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Benefit deleted" },
+                onFailure = { it.localizedMessage ?: "Delete failed" }
             )
         }
     }
@@ -849,6 +1180,46 @@ class AppViewModel(
             _actionMessage.value = res.fold(
                 onSuccess = { "Banner deleted" },
                 onFailure = { it.localizedMessage ?: "Delete failed" }
+            )
+        }
+    }
+
+    fun toggleBannerActiveAdmin(bannerId: String, active: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.toggleBannerActiveAdmin(bannerId, active)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { if (active) "Banner enabled" else "Banner hidden" },
+                onFailure = { it.localizedMessage ?: "Failed to update banner" }
+            )
+        }
+    }
+
+    fun updateBannerAdmin(
+        bannerId: String,
+        titleEn: String,
+        subtitleEn: String,
+        placement: String,
+        order: Long,
+        active: Boolean
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateBannerAdmin(
+                bannerId = bannerId,
+                titleEn = titleEn,
+                titleBn = titleEn,
+                subtitleEn = subtitleEn,
+                subtitleBn = subtitleEn,
+                placement = placement,
+                order = order,
+                active = active
+            )
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Banner updated" },
+                onFailure = { it.localizedMessage ?: "Failed to update banner" }
             )
         }
     }

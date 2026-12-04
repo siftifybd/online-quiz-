@@ -75,6 +75,21 @@
           ".validate": "newData.hasChildren(['categoryId', 'bestScore', 'totalMarks', 'attempts', 'updatedAt']) && newData.child('categoryId').val() === $categoryId && newData.child('bestScore').isNumber() && newData.child('bestScore').val() >= 0 && newData.child('attempts').isNumber() && newData.child('attempts').val() >= 1"
         }
       }
+    },
+
+    "fcm_tokens": {
+      ".read": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)",
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "$deviceId": {
+          ".write": "auth != null && auth.uid === $uid"
+        }
+      }
+    },
+
+    "push_events": {
+      ".read": "auth != null",
+      ".write": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)"
     }
   }
 }

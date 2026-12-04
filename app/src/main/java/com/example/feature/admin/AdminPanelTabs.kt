@@ -22,8 +22,10 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -36,6 +38,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -197,7 +200,9 @@ internal fun SlidersAdminSection(
     banners: List<BannerItem>,
     isBusy: Boolean,
     onCreateBanner: (context: Context, imageUri: Uri?, imageUrl: String, title: String, subtitle: String, placement: String, order: Long, onDone: () -> Unit) -> Unit,
-    onDeleteBanner: (String) -> Unit
+    onDeleteBanner: (String) -> Unit,
+    onToggleBannerActive: (bannerId: String, active: Boolean) -> Unit = { _, _ -> },
+    onUpdateBanner: (bannerId: String, title: String, subtitle: String, placement: String, order: Long, active: Boolean) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     val s = strings()
     val context = LocalContext.current
@@ -207,9 +212,57 @@ internal fun SlidersAdminSection(
     var subtitle by remember { mutableStateOf("") }
     var placement by remember { mutableStateOf("home") }
     var orderInput by remember { mutableStateOf("1") }
+    var editingBanner by remember { mutableStateOf<BannerItem?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) selectedUri = uri
+    }
+
+    if (editingBanner != null) {
+        val target = editingBanner!!
+        var eTitle by remember(target.id) { mutableStateOf(target.titleEn) }
+        var eSub by remember(target.id) { mutableStateOf(target.subtitleEn) }
+        var ePlacement by remember(target.id) { mutableStateOf(target.placement.ifBlank { "home" }) }
+        var eOrder by remember(target.id) { mutableStateOf(target.order.toString()) }
+        var eActive by remember(target.id) { mutableStateOf(target.active) }
+        AlertDialog(
+            onDismissRequest = { editingBanner = null },
+            title = { Text(s.editBannerTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(eTitle, { eTitle = it }, label = { Text("Slide Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(eSub, { eSub = it }, label = { Text("Subtitle") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = ePlacement == "home", onClick = { ePlacement = "home" }, label = { Text("Home") })
+                        FilterChip(selected = ePlacement == "auth", onClick = { ePlacement = "auth" }, label = { Text("Auth") })
+                    }
+                    OutlinedTextField(
+                        eOrder,
+                        { eOrder = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Order") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Active")
+                        Switch(checked = eActive, onCheckedChange = { eActive = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateBanner(target.id, eTitle, eSub, ePlacement, eOrder.toLongOrNull() ?: target.order, eActive)
+                        editingBanner = null
+                    },
+                    enabled = eTitle.isNotBlank()
+                ) { Text(s.saveBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingBanner = null }) { Text(s.cancel) }
+            }
+        )
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -262,6 +315,18 @@ internal fun SlidersAdminSection(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(b.titleEn.ifBlank { b.titleBn }, fontWeight = FontWeight.Bold)
                         Text("${b.placement.uppercase()} • Order ${b.order}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(
+                        checked = b.active,
+                        onCheckedChange = { active -> onToggleBannerActive(b.id, active) },
+                        modifier = Modifier.testTag("toggle_banner_${b.id}")
+                    )
+                    IconButton(
+                        onClick = { editingBanner = b },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("edit_banner_${b.id}")
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = s.editBannerTitle)
                     }
                     IconButton(onClick = { onDeleteBanner(b.id) }, enabled = !isBusy) {
                         Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
