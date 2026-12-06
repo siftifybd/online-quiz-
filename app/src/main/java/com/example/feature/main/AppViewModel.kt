@@ -8,10 +8,14 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.common.UiState
 import com.example.core.common.asUiState
 import com.example.core.notifications.OnlineQuizMessagingService
+import com.example.data.model.AchievementBadge
 import com.example.data.model.ActivityItem
+import com.example.data.model.AdminAuditLogItem
 import com.example.data.model.AdminGeneratedQuizResult
 import com.example.data.model.AdminManagedUser
+import com.example.data.model.AdminQuestionItem
 import com.example.data.model.AdminSolvedSingleQuestion
+import com.example.data.model.AiSettingsConfig
 import com.example.data.model.AppPublicConfig
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
@@ -19,24 +23,32 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.tasks.await
 import com.example.data.model.AutoPaymentRecord
 import com.example.data.model.BannerItem
+import com.example.data.model.BrandingConfig
 import com.example.data.model.CategoryItem
+import com.example.data.model.CsvImportQuestionRow
 import com.example.data.model.DepositRequest
+import com.example.data.model.DiagnosticCheckItem
 import com.example.data.model.EducationalBenefit
 import com.example.data.model.FcmInstallationItem
+import com.example.data.model.FeatureFlagsConfig
 import com.example.data.model.GlobalAnnouncement
 import com.example.data.model.IntegrationStatusItem
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.LearningPointsAccount
 import com.example.data.model.LearningPointsLedgerEntry
+import com.example.data.model.LoginSliderSettings
 import com.example.data.model.NotificationItem
 import com.example.data.model.PackUnlockItem
 import com.example.data.model.PublicCouponItem
 import com.example.data.model.PushNotificationConfig
+import com.example.data.model.QuestionGenConfig
 import com.example.data.model.QuestionReportItem
+import com.example.data.model.QuizAssignmentRecord
 import com.example.data.model.QuizResult
 import com.example.data.model.QuizSession
 import com.example.data.model.QuizSheet
 import com.example.data.model.RewardLedgerEntry
+import com.example.data.model.SavedQuestionItem
 import com.example.data.model.SubjectItem
 import com.example.data.model.SupportMessage
 import com.example.data.model.SupportTicket
@@ -50,6 +62,10 @@ import com.example.data.model.WithdrawalRequest
 import com.example.data.remote.CreatedSessionResult
 import com.example.data.remote.DepositSubmissionResult
 import com.example.data.remote.FunctionsRepository
+import com.example.data.remote.GeminiDiagnosticsSanitizer
+import com.example.data.remote.GeminiDiagnosticsSnapshot
+import com.example.data.remote.GeminiLiveManager
+import com.example.data.remote.GeminiModelCatalog
 import com.example.data.remote.QuizRepository
 import com.example.data.remote.RealtimeDatabaseManager
 import com.example.data.remote.WithdrawSubmissionResult
@@ -70,10 +86,17 @@ class AppViewModel(
     private val functionsRepository: FunctionsRepository,
     private val currentUserId: String,
     initialLanguageCode: String,
-    private val isStudentPreviewMode: Boolean = false
+    private val isStudentPreviewMode: Boolean = false,
+    private val geminiLiveManager: GeminiLiveManager = GeminiLiveManager()
 ) : ViewModel() {
 
     private val _claimsIsAdmin = MutableStateFlow(false)
+    private val _streamRefreshTick = MutableStateFlow(0L)
+
+    fun refreshStreams() {
+        _streamRefreshTick.value += 1L
+        refreshWalletDashboard()
+    }
 
     val userProfile: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
         .asUiState(TAG, "Failed to load user profile")
@@ -102,18 +125,21 @@ class AppViewModel(
     val publicConfig: StateFlow<AppPublicConfig?> = repository.observePublicConfig()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
+    val loginSliderSettings: StateFlow<LoginSliderSettings> = repository.observeLoginSliderSettings()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), LoginSliderSettings())
+
     val banners: StateFlow<List<BannerItem>> = repository.observeActiveBanners()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val subjects: StateFlow<UiState<List<SubjectItem>>> = repository.observeSubjects()
-        .asUiState(TAG, "Failed to load subjects")
+    val subjects: StateFlow<UiState<List<SubjectItem>>> = _streamRefreshTick
+        .flatMapLatest { repository.observeSubjects().asUiState(TAG, "Failed to load subjects") }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     val categories: StateFlow<List<CategoryItem>> = repository.observeCategories()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val quizSheets: StateFlow<UiState<List<QuizSheet>>> = repository.observeQuizSheets()
-        .asUiState(TAG, "Failed to load quiz sheets")
+    val quizSheets: StateFlow<UiState<List<QuizSheet>>> = _streamRefreshTick
+        .flatMapLatest { repository.observeQuizSheets().asUiState(TAG, "Failed to load quiz sheets") }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     val packUnlocks: StateFlow<List<PackUnlockItem>> = repository.observePackUnlocks(currentUserId)
@@ -122,16 +148,16 @@ class AppViewModel(
     val userSessions: StateFlow<List<QuizSession>> = repository.observeUserSessions(currentUserId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val userResults: StateFlow<UiState<List<QuizResult>>> = repository.observeUserResults(currentUserId)
-        .asUiState(TAG, "Failed to load results")
+    val userResults: StateFlow<UiState<List<QuizResult>>> = _streamRefreshTick
+        .flatMapLatest { repository.observeUserResults(currentUserId).asUiState(TAG, "Failed to load results") }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val activityItems: StateFlow<UiState<List<ActivityItem>>> = repository.observeActivity(currentUserId)
-        .asUiState(TAG, "Failed to load activity")
+    val activityItems: StateFlow<UiState<List<ActivityItem>>> = _streamRefreshTick
+        .flatMapLatest { repository.observeActivity(currentUserId).asUiState(TAG, "Failed to load activity") }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val userNotifications: StateFlow<UiState<List<NotificationItem>>> = repository.observeUserNotifications(currentUserId)
-        .asUiState(TAG, "Failed to load notifications")
+    val userNotifications: StateFlow<UiState<List<NotificationItem>>> = _streamRefreshTick
+        .flatMapLatest { repository.observeUserNotifications(currentUserId).asUiState(TAG, "Failed to load notifications") }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     val globalAnnouncements: StateFlow<List<GlobalAnnouncement>> = repository.observeGlobalAnnouncements()
@@ -141,8 +167,8 @@ class AppViewModel(
         .asUiState(TAG, "Failed to load support tickets")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val rewardLedger: StateFlow<UiState<List<RewardLedgerEntry>>> = repository.observeRewardLedger(currentUserId)
-        .asUiState(TAG, "Failed to load reward ledger")
+    val rewardLedger: StateFlow<UiState<List<RewardLedgerEntry>>> = _streamRefreshTick
+        .flatMapLatest { repository.observeRewardLedger(currentUserId).asUiState(TAG, "Failed to load reward ledger") }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     val learningPointsAccount: StateFlow<LearningPointsAccount?> =
@@ -241,6 +267,54 @@ class AppViewModel(
         .flatMapLatest { if (it) repository.observeQuestionReportsAdmin() else flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    val draftQuestionsAdmin: StateFlow<List<AdminQuestionItem>> = isAdmin
+        .flatMapLatest { if (it) repository.observeDraftQuestionsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val allSessionsAdmin: StateFlow<List<QuizSession>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllSessionsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val unpublishedResultsAdmin: StateFlow<List<QuizResult>> = isAdmin
+        .flatMapLatest { if (it) repository.observePendingResultsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val auditLogsAdmin: StateFlow<List<AdminAuditLogItem>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAuditLogsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    // --- V8 User & Admin StateFlows ---
+    val brandingConfig: StateFlow<BrandingConfig> = repository.observeBrandingConfig()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), BrandingConfig())
+
+    val featureFlagsConfig: StateFlow<FeatureFlagsConfig> = repository.observeFeatureFlagsConfig()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), FeatureFlagsConfig())
+
+    val aiSettingsConfig: StateFlow<AiSettingsConfig> = repository.observeAiSettingsConfig()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AiSettingsConfig())
+
+    val savedQuestions: StateFlow<List<SavedQuestionItem>> = _streamRefreshTick
+        .flatMapLatest { repository.observeSavedQuestions(currentUserId) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val allCategoriesAdmin: StateFlow<List<CategoryItem>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllCategoriesAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val allResultsAdmin: StateFlow<List<QuizResult>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllResultsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val allAssignmentsAdmin: StateFlow<List<QuizAssignmentRecord>> = isAdmin
+        .flatMapLatest { if (it) repository.observeAllAssignmentsAdmin() else flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _loadedBankQuestions = MutableStateFlow<List<AdminQuestionItem>>(emptyList())
+    val loadedBankQuestions: StateFlow<List<AdminQuestionItem>> = _loadedBankQuestions.asStateFlow()
+
+    private val _diagnosticsChecks = MutableStateFlow<List<DiagnosticCheckItem>>(emptyList())
+    val diagnosticsChecks: StateFlow<List<DiagnosticCheckItem>> = _diagnosticsChecks.asStateFlow()
+
     private val _adminUsers = MutableStateFlow<List<AdminManagedUser>>(emptyList())
     val adminUsers: StateFlow<List<AdminManagedUser>> = _adminUsers.asStateFlow()
 
@@ -265,8 +339,19 @@ class AppViewModel(
     private val _adminSolvedQuestion = MutableStateFlow<AdminSolvedSingleQuestion?>(null)
     val adminSolvedQuestion: StateFlow<AdminSolvedSingleQuestion?> = _adminSolvedQuestion.asStateFlow()
 
+    private val _aiReviewExplanations = MutableStateFlow<Map<String, String>>(emptyMap())
+    val aiReviewExplanations: StateFlow<Map<String, String>> = _aiReviewExplanations.asStateFlow()
+
+    private val _explainingQuestionId = MutableStateFlow<String?>(null)
+    val explainingQuestionId: StateFlow<String?> = _explainingQuestionId.asStateFlow()
+
     private val _impersonatedStudentUser = MutableStateFlow<AdminManagedUser?>(null)
     val impersonatedStudentUser: StateFlow<AdminManagedUser?> = _impersonatedStudentUser.asStateFlow()
+
+    val geminiDiagnostics: StateFlow<GeminiDiagnosticsSnapshot> = geminiLiveManager.diagnostics
+
+    private val _questionGenConfig = MutableStateFlow(QuestionGenConfig())
+    val questionGenConfig: StateFlow<QuestionGenConfig> = _questionGenConfig.asStateFlow()
 
     init {
         if (!isStudentPreviewMode) {
@@ -309,6 +394,22 @@ class AppViewModel(
                             }
                             delay(15_000L)
                         }
+                    }
+                }
+            }
+            viewModelScope.launch {
+                aiSettingsConfig.collect { cfg ->
+                    geminiLiveManager.refreshKeyStatus(
+                        restModel = cfg.defaultModel.ifBlank { GeminiModelCatalog.DEFAULT_REST_MODEL },
+                        liveModel = cfg.liveModel.ifBlank { GeminiModelCatalog.DEFAULT_LIVE_MODEL }
+                    )
+                }
+            }
+            viewModelScope.launch {
+                integrationStatusesAdmin.collect { list ->
+                    val geminiStatus = list.firstOrNull { it.id == "gemini" || it.provider == "gemini" }
+                    if (geminiStatus != null) {
+                        geminiLiveManager.syncFromStoredStatus(geminiStatus)
                     }
                 }
             }
@@ -407,23 +508,32 @@ class AppViewModel(
         if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
+            val aiCfg = aiSettingsConfig.value
+            val qCfg = _questionGenConfig.value.normalized()
             val res = functionsRepository.adminGenerateAndSolveQuiz(
                 topic = topic,
                 subjectTitle = subjectTitle,
                 difficulty = difficulty,
                 language = language,
-                questionCount = questionCount,
+                questionCount = questionCount.coerceIn(1, 10),
                 accessType = accessType,
                 priceBdt = priceBdt,
                 rewardBdt = rewardBdt,
-                publishNow = publishNow
+                publishNow = publishNow,
+                modelName = aiCfg.defaultModel,
+                liveModelName = aiCfg.liveModel,
+                systemPrefix = aiCfg.customPromptPrefix,
+                defaultMarks = aiCfg.defaultMarks,
+                requireExplanations = aiCfg.requireExplanations,
+                questionConfig = qCfg
             )
             _isBusy.value = false
             res.onSuccess { generated ->
                 _adminGeneratedQuizResult.value = generated
-                _actionMessage.value = "Generated & auto-solved ${generated.questionCount} questions (${generated.sheetCode})"
+                _actionMessage.value = "Generated & auto-solved ${generated.questionCount} questions (${generated.sheetCode}) via ${generated.transport}"
             }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Failed to generate & solve quiz with Gemini"
+                _actionMessage.value = GeminiDiagnosticsSanitizer.sanitize(err.localizedMessage)
+                    .ifBlank { "Failed to generate & solve quiz with Gemini" }
             }
         }
     }
@@ -438,19 +548,58 @@ class AppViewModel(
         if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
+            val aiCfg = aiSettingsConfig.value
             val res = functionsRepository.adminSolveQuestionWithGemini(
                 questionText = questionText,
                 optionA = optionA,
                 optionB = optionB,
                 optionC = optionC,
-                optionD = optionD
+                optionD = optionD,
+                modelName = aiCfg.defaultModel,
+                liveModelName = aiCfg.liveModel,
+                systemPrefix = aiCfg.customPromptPrefix
             )
             _isBusy.value = false
             res.onSuccess { solved ->
                 _adminSolvedQuestion.value = solved
-                _actionMessage.value = "Gemini solved question (${solved.correctOption})"
+                _actionMessage.value = "Gemini solved question (${solved.correctOption}) via ${solved.transport}"
             }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Failed to solve question with Gemini"
+                _actionMessage.value = GeminiDiagnosticsSanitizer.sanitize(err.localizedMessage)
+                    .ifBlank { "Failed to solve question with Gemini" }
+            }
+        }
+    }
+
+    fun askReviewQuestionAiExplanation(
+        questionId: String,
+        questionText: String,
+        selectedOption: String?,
+        correctOption: String,
+        existingExplanation: String,
+        languageCode: String
+    ) {
+        if (_explainingQuestionId.value != null) return
+        viewModelScope.launch {
+            _explainingQuestionId.value = questionId
+            val aiCfg = aiSettingsConfig.value
+            val res = functionsRepository.explainQuestionWithGemini(
+                questionText = questionText,
+                selectedOption = selectedOption,
+                correctOption = correctOption,
+                existingExplanation = existingExplanation,
+                languageCode = languageCode,
+                modelName = aiCfg.defaultModel,
+                liveModelName = aiCfg.liveModel,
+                systemPrefix = aiCfg.customPromptPrefix
+            )
+            _explainingQuestionId.value = null
+            res.onSuccess { output ->
+                _aiReviewExplanations.value = _aiReviewExplanations.value + (
+                    questionId to "${output.text.trim()}\n(${output.transport})"
+                )
+            }.onFailure { err ->
+                _actionMessage.value = GeminiDiagnosticsSanitizer.sanitize(err.localizedMessage)
+                    .ifBlank { "Gemini explanation unavailable" }
             }
         }
     }
@@ -569,24 +718,40 @@ class AppViewModel(
         defaultDepositAmount: Double,
         minWithdraw: Double,
         maxWithdraw: Double,
-        providerNumbers: Map<String, String>
+        providerNumbers: Map<String, String>,
+        depositMode: String? = null,
+        methodEnabled: Map<String, Boolean>? = null
     ) {
         viewModelScope.launch {
             _isBusy.value = true
             val res = functionsRepository.updateWalletConfig(
-                walletEnabled,
-                autoVerifyEnabled,
-                minDeposit,
-                maxDeposit,
-                defaultDepositAmount,
-                minWithdraw,
-                maxWithdraw,
-                providerNumbers
+                walletEnabled = walletEnabled,
+                autoVerifyEnabled = autoVerifyEnabled,
+                minDeposit = minDeposit,
+                maxDeposit = maxDeposit,
+                defaultDepositAmount = defaultDepositAmount,
+                minWithdraw = minWithdraw,
+                maxWithdraw = maxWithdraw,
+                providerNumbers = providerNumbers,
+                depositMode = depositMode,
+                methodEnabled = methodEnabled
             )
             _isBusy.value = false
             _actionMessage.value = res.fold(
                 onSuccess = { "Wallet settings updated" },
                 onFailure = { it.localizedMessage ?: "Failed to update wallet settings" }
+            )
+        }
+    }
+
+    fun saveLoginSliderSettingsAdmin(settings: LoginSliderSettings) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.saveLoginSliderSettings(settings)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Login/Register slider settings saved" },
+                onFailure = { it.localizedMessage ?: "Failed to save slider settings" }
             )
         }
     }
@@ -833,7 +998,11 @@ class AppViewModel(
         category: String = "announcements",
         deepLink: String = "",
         scheduledAtMs: Long = 0L,
-        forceSendNow: Boolean = false
+        forceSendNow: Boolean = false,
+        targetAudience: String? = null,
+        targetUserId: String? = null,
+        resendPush: Boolean = false,
+        context: Context? = null
     ) {
         if (notificationId.isBlank() || titleEn.isBlank() || bodyEn.isBlank()) return
         viewModelScope.launch {
@@ -847,17 +1016,52 @@ class AppViewModel(
                 category = category,
                 deepLink = deepLink,
                 scheduledAtMs = scheduledAtMs,
-                forceSendNow = forceSendNow
+                forceSendNow = forceSendNow,
+                targetAudience = targetAudience,
+                targetUserId = targetUserId,
+                resendPush = resendPush
             )
             _isBusy.value = false
-            _actionMessage.value = res.fold(
-                onSuccess = {
-                    if (forceSendNow) "Scheduled notice pushed now (${it.deliveredCount} users)"
-                    else "Notification updated"
-                },
-                onFailure = { it.localizedMessage ?: "Failed to update notification" }
-            )
+            res.onSuccess { updated ->
+                if (context != null && updated.status == "sent" && (forceSendNow || resendPush)) {
+                    OnlineQuizMessagingService.showSystemPushNotification(
+                        context = context,
+                        notificationId = updated.id,
+                        title = updated.titleEn,
+                        body = updated.bodyEn,
+                        category = updated.category,
+                        deepLink = updated.deepLink,
+                        bypassDedup = true,
+                        dedupKey = "${updated.id}_${updated.versionMs}_${System.currentTimeMillis()}"
+                    )
+                }
+                _actionMessage.value = when {
+                    resendPush -> "Push notification re-sent to ${updated.deliveredCount} users"
+                    forceSendNow -> "Scheduled notice pushed now (${updated.deliveredCount} users)"
+                    else -> "Notification updated"
+                }
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Failed to update notification"
+            }
         }
+    }
+
+    fun resendNoticeAdmin(notice: GlobalAnnouncement, context: Context? = null) {
+        editNoticeAdmin(
+            notificationId = notice.id,
+            titleEn = notice.titleEn,
+            titleBn = notice.titleBn.ifBlank { notice.titleEn },
+            bodyEn = notice.bodyEn,
+            bodyBn = notice.bodyBn.ifBlank { notice.bodyEn },
+            category = notice.category,
+            deepLink = notice.deepLink.orEmpty(),
+            scheduledAtMs = 0L,
+            forceSendNow = true,
+            targetAudience = notice.targetAudience,
+            targetUserId = notice.targetUserId.orEmpty(),
+            resendPush = true,
+            context = context
+        )
     }
 
     fun pushScheduledNowAdmin(notice: GlobalAnnouncement, context: Context? = null) {
@@ -872,7 +1076,10 @@ class AppViewModel(
                 category = notice.category,
                 deepLink = notice.deepLink.orEmpty(),
                 scheduledAtMs = 0L,
-                forceSendNow = true
+                forceSendNow = true,
+                targetAudience = notice.targetAudience,
+                targetUserId = notice.targetUserId.orEmpty(),
+                resendPush = true
             )
             _isBusy.value = false
             res.onSuccess { sent ->
@@ -884,7 +1091,8 @@ class AppViewModel(
                         body = sent.bodyEn,
                         category = sent.category,
                         deepLink = sent.deepLink,
-                        bypassDedup = true
+                        bypassDedup = true,
+                        dedupKey = "${sent.id}_${sent.versionMs}_${System.currentTimeMillis()}"
                     )
                 }
                 _actionMessage.value = "Scheduled notification pushed to ${sent.deliveredCount} users"
@@ -950,23 +1158,6 @@ class AppViewModel(
                 onSuccess = { "Push & VAPID configuration saved" },
                 onFailure = { it.localizedMessage ?: "Failed to save push config" }
             )
-        }
-    }
-
-    fun sendTestPushNotification(context: Context, title: String = "Online Quiz Push Test", body: String = "Firebase Push & Android notification channel are active.") {
-        val delivered = OnlineQuizMessagingService.showSystemPushNotification(
-            context = context,
-            notificationId = "test_${System.currentTimeMillis()}",
-            title = title,
-            body = body,
-            category = "announcements",
-            deepLink = "notifications",
-            bypassDedup = true
-        )
-        _actionMessage.value = if (delivered) {
-            "Push notification triggered on this device"
-        } else {
-            "Please grant Android Notification permission first"
         }
     }
 
@@ -1064,6 +1255,116 @@ class AppViewModel(
             _actionMessage.value = res.fold(
                 onSuccess = { "Benefit deleted" },
                 onFailure = { it.localizedMessage ?: "Delete failed" }
+            )
+        }
+    }
+
+    fun addQuestionToSheetAdmin(
+        sheet: QuizSheet,
+        questionText: String,
+        optionA: String,
+        optionB: String,
+        optionC: String,
+        optionD: String,
+        correctOption: String,
+        difficulty: String = "medium"
+    ) {
+        if (questionText.isBlank() || optionA.isBlank() || optionB.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.addQuestionToSheetBankAdmin(
+                sheet = sheet,
+                questionText = questionText,
+                optionA = optionA,
+                optionB = optionB,
+                optionC = optionC,
+                optionD = optionD,
+                correctOption = correctOption,
+                difficulty = difficulty
+            )
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Question added to ${sheet.titleEn}" },
+                onFailure = { it.localizedMessage ?: "Failed to add question" }
+            )
+        }
+    }
+
+    fun updateQuizSheetAdmin(
+        sheetId: String,
+        titleEn: String,
+        titleBn: String,
+        durationSeconds: Long,
+        accessType: String,
+        priceBdt: Double,
+        rewardBdt: Double,
+        delayedResultRelease: Boolean
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateQuizSheetAdmin(
+                sheetId = sheetId,
+                titleEn = titleEn,
+                titleBn = titleBn,
+                durationSeconds = durationSeconds,
+                accessType = accessType,
+                priceBdt = priceBdt,
+                rewardBdt = rewardBdt,
+                delayedResultRelease = delayedResultRelease
+            )
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Quiz sheet updated" },
+                onFailure = { it.localizedMessage ?: "Failed to update quiz sheet" }
+            )
+        }
+    }
+
+    fun deleteQuizSheetAdmin(sheetId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteQuizSheetAdmin(sheetId)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Quiz sheet deleted" },
+                onFailure = { it.localizedMessage ?: "Failed to delete quiz sheet" }
+            )
+        }
+    }
+
+    fun reviewDraftQuestionAdmin(questionId: String, approve: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val status = if (approve) "approved" else "archived"
+            val res = functionsRepository.approveQuestionDraft(questionId, status)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { if (approve) "Draft question approved" else "Draft question rejected & archived" },
+                onFailure = { it.localizedMessage ?: "Draft update failed" }
+            )
+        }
+    }
+
+    fun publishResultAdmin(resultId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.publishQuizResult(resultId)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Result & answer review published" },
+                onFailure = { it.localizedMessage ?: "Publish result failed" }
+            )
+        }
+    }
+
+    fun finalizeExpiredSessionAdmin(sessionId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.finalizeExpiredQuiz(sessionId)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Session finalized" },
+                onFailure = { it.localizedMessage ?: "Finalize failed" }
             )
         }
     }
@@ -1228,14 +1529,24 @@ class AppViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             val res = if (provider == "gemini") {
-                functionsRepository.testGeminiConnection(apiKey)
+                functionsRepository.testGeminiConnection(
+                    apiKey = apiKey,
+                    modelName = aiSettingsConfig.value.defaultModel,
+                    liveModel = aiSettingsConfig.value.liveModel
+                )
             } else {
                 functionsRepository.testImageBBConnection(apiKey)
+            }
+            if (provider == "gemini" && res.isSuccess) {
+                geminiLiveManager.refreshKeyStatus(
+                    restModel = aiSettingsConfig.value.defaultModel,
+                    liveModel = aiSettingsConfig.value.liveModel
+                )
             }
             _isBusy.value = false
             _actionMessage.value = res.fold(
                 onSuccess = { "${provider.uppercase()} status: $it" },
-                onFailure = { it.localizedMessage ?: "Integration check failed" }
+                onFailure = { GeminiDiagnosticsSanitizer.sanitize(it.localizedMessage).ifBlank { "Integration check failed" } }
             )
         }
     }
@@ -1243,6 +1554,9 @@ class AppViewModel(
     fun removeIntegrationKey(provider: String) {
         viewModelScope.launch {
             _isBusy.value = true
+            if (provider == "gemini") {
+                geminiLiveManager.clearKeyAndDisconnect()
+            }
             val res = functionsRepository.removeIntegrationSecret(provider)
             _isBusy.value = false
             _actionMessage.value = res.fold(
@@ -1250,6 +1564,156 @@ class AppViewModel(
                 onFailure = { it.localizedMessage ?: "Remove failed" }
             )
         }
+    }
+
+    // --- Question Configuration & Gemini Live WebSocket Controls ---
+
+    fun updateQuestionGenConfig(config: QuestionGenConfig) {
+        val clean = config.normalized()
+        _questionGenConfig.value = clean
+        _actionMessage.value = "Question configuration applied (${clean.questionCount} Qs, ${clean.effectiveTotalExamSeconds()}s total)"
+    }
+
+    fun resetQuestionGenConfig() {
+        _questionGenConfig.value = QuestionGenConfig()
+        _actionMessage.value = "Question configuration reset to defaults"
+    }
+
+    fun saveAndValidateGeminiKey(
+        apiKey: String?,
+        restModel: String,
+        liveModel: String,
+        onSuccessClear: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val cleanRest = restModel.trim().ifBlank { GeminiModelCatalog.DEFAULT_REST_MODEL }
+            val cleanLive = liveModel.trim().ifBlank { GeminiModelCatalog.DEFAULT_LIVE_MODEL }
+            val res = geminiLiveManager.saveKeyAndValidate(
+                apiKey = apiKey,
+                restModel = cleanRest,
+                liveModel = cleanLive
+            )
+            repository.saveAiSettingsAdmin(
+                aiSettingsConfig.value.copy(defaultModel = cleanRest, liveModel = cleanLive)
+            )
+            functionsRepository.persistGeminiDiagnostics(geminiLiveManager.diagnostics.value)
+            _isBusy.value = false
+            res.onSuccess {
+                onSuccessClear()
+                _actionMessage.value = "Gemini key saved & validated (REST: ${it.restStatus}, Live: ${it.liveState.name})"
+            }.onFailure { err ->
+                _actionMessage.value = GeminiDiagnosticsSanitizer.sanitize(err.localizedMessage)
+                    .ifBlank { "Gemini API key validation failed" }
+            }
+        }
+    }
+
+    fun clearGeminiKey() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            geminiLiveManager.clearKeyAndDisconnect()
+            functionsRepository.removeIntegrationSecret("gemini")
+            _isBusy.value = false
+            _actionMessage.value = "Gemini API key cleared & disconnected"
+        }
+    }
+
+    fun saveGeminiModels(restModel: String, liveModel: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val cleanRest = restModel.trim().ifBlank { GeminiModelCatalog.DEFAULT_REST_MODEL }
+            val cleanLive = liveModel.trim().ifBlank { GeminiModelCatalog.DEFAULT_LIVE_MODEL }
+            geminiLiveManager.updateModels(cleanRest, cleanLive)
+            val res = repository.saveAiSettingsAdmin(
+                aiSettingsConfig.value.copy(defaultModel = cleanRest, liveModel = cleanLive)
+            )
+            functionsRepository.persistGeminiDiagnostics(geminiLiveManager.diagnostics.value)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Models updated ($cleanRest / $cleanLive)" },
+                onFailure = { it.localizedMessage ?: "Failed to save model selection" }
+            )
+        }
+    }
+
+    fun connectGeminiLive() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val liveModel = aiSettingsConfig.value.liveModel.ifBlank { GeminiModelCatalog.DEFAULT_LIVE_MODEL }
+            val res = geminiLiveManager.connect(liveModel = liveModel)
+            functionsRepository.persistGeminiDiagnostics(geminiLiveManager.diagnostics.value)
+            _isBusy.value = false
+            res.onSuccess { snap ->
+                _actionMessage.value = "Gemini Live WebSocket connected (${snap.wsHandshakeRttMs}ms setup)"
+            }.onFailure { err ->
+                _actionMessage.value = GeminiDiagnosticsSanitizer.sanitize(err.localizedMessage)
+                    .ifBlank { "WebSocket connect failed" }
+            }
+        }
+    }
+
+    fun disconnectGeminiLive() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            geminiLiveManager.disconnect()
+            functionsRepository.persistGeminiDiagnostics(geminiLiveManager.diagnostics.value)
+            _isBusy.value = false
+            _actionMessage.value = "Gemini Live WebSocket disconnected"
+        }
+    }
+
+    fun runGeminiWsPingCheck() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val liveModel = aiSettingsConfig.value.liveModel.ifBlank { GeminiModelCatalog.DEFAULT_LIVE_MODEL }
+            val res = geminiLiveManager.runSocketHandshakePingCheck(liveModel = liveModel)
+            functionsRepository.persistGeminiDiagnostics(geminiLiveManager.diagnostics.value)
+            _isBusy.value = false
+            res.onSuccess { ms ->
+                _actionMessage.value = "WS Handshake + Setup check succeeded (${ms}ms)"
+            }.onFailure { err ->
+                _actionMessage.value = GeminiDiagnosticsSanitizer.sanitize(err.localizedMessage)
+                    .ifBlank { "WS handshake check failed" }
+            }
+        }
+    }
+
+    fun runGeminiTextTest() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val liveModel = aiSettingsConfig.value.liveModel.ifBlank { GeminiModelCatalog.DEFAULT_LIVE_MODEL }
+            val res = geminiLiveManager.runTextTest(liveModel = liveModel)
+            functionsRepository.persistGeminiDiagnostics(geminiLiveManager.diagnostics.value)
+            _isBusy.value = false
+            res.onSuccess { output ->
+                val snap = geminiLiveManager.diagnostics.value
+                _actionMessage.value = "Live text test OK (${snap.geminiTextRttMs}ms): ${output.text.take(60)}"
+            }.onFailure { err ->
+                _actionMessage.value = GeminiDiagnosticsSanitizer.sanitize(err.localizedMessage)
+                    .ifBlank { "Gemini text test failed" }
+            }
+        }
+    }
+
+    fun reconnectGeminiLive() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val liveModel = aiSettingsConfig.value.liveModel.ifBlank { GeminiModelCatalog.DEFAULT_LIVE_MODEL }
+            val res = geminiLiveManager.reconnect(liveModel = liveModel)
+            functionsRepository.persistGeminiDiagnostics(geminiLiveManager.diagnostics.value)
+            _isBusy.value = false
+            res.onSuccess { snap ->
+                _actionMessage.value = "Reconnected (${snap.wsHandshakeRttMs}ms)"
+            }.onFailure { err ->
+                _actionMessage.value = GeminiDiagnosticsSanitizer.sanitize(err.localizedMessage)
+                    .ifBlank { "Reconnect failed" }
+            }
+        }
+    }
+
+    fun notifyDiagnosticsCopied() {
+        _actionMessage.value = "Sanitized diagnostics report copied to clipboard"
     }
 
     fun updateProfile(displayName: String, phone: String?, languageCode: String, onDone: () -> Unit = {}) {
@@ -1411,14 +1875,214 @@ class AppViewModel(
         }
     }
 
-    fun loadLeaderboard(sheetId: String? = null) {
+    fun loadLeaderboard(
+        sheetId: String? = null,
+        scope: String = "global",
+        subjectId: String? = null
+    ) {
         viewModelScope.launch {
             _leaderboardState.value = UiState.Loading
-            val res = functionsRepository.getLeaderboard(sheetId = sheetId, limit = 25)
+            val res = functionsRepository.getLeaderboard(
+                sheetId = sheetId,
+                limit = 25,
+                scope = scope,
+                subjectId = subjectId
+            )
             _leaderboardState.value = res.fold(
                 onSuccess = { entries -> UiState.Success(entries) },
                 onFailure = { err -> UiState.Error(err.localizedMessage ?: "Failed to load leaderboard") }
             )
+        }
+    }
+
+    fun toggleSavedQuestion(item: SavedQuestionItem, currentlySaved: Boolean) {
+        viewModelScope.launch {
+            val res = repository.toggleSavedQuestion(item, currentlySaved)
+            res.onSuccess { savedNow ->
+                _actionMessage.value = if (savedNow) "Question saved to bookmarks" else "Removed from saved questions"
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Could not update bookmark"
+            }
+        }
+    }
+
+    fun removeSavedQuestion(questionId: String) {
+        viewModelScope.launch {
+            val res = repository.removeSavedQuestion(questionId)
+            res.onSuccess { _actionMessage.value = "Removed from saved questions" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Remove failed" }
+        }
+    }
+
+    // --- V8 Admin Methods ---
+
+    fun saveCategoryAdmin(
+        categoryId: String?,
+        nameEn: String,
+        nameBn: String,
+        descriptionEn: String,
+        descriptionBn: String,
+        iconName: String = "category",
+        order: Long = 1L,
+        archived: Boolean = false
+    ) {
+        if (nameEn.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.saveCategoryAdmin(
+                categoryId = categoryId,
+                nameEn = nameEn,
+                nameBn = nameBn,
+                descriptionEn = descriptionEn,
+                descriptionBn = descriptionBn,
+                iconName = iconName,
+                order = order,
+                archived = archived
+            )
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Category saved" },
+                onFailure = { it.localizedMessage ?: "Failed to save category" }
+            )
+        }
+    }
+
+    fun loadQuestionsForBankAdmin(bankId: String) {
+        if (bankId.isBlank()) {
+            _loadedBankQuestions.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.loadQuestionsForBankAdmin(bankId)
+            res.onSuccess { _loadedBankQuestions.value = it }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to load bank questions" }
+        }
+    }
+
+    fun saveQuestionAdmin(question: AdminQuestionItem, sheet: QuizSheet? = null) {
+        if (question.questionTextEn.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.saveQuestionAdmin(question, sheet)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Question saved"
+                val bankId = question.bankId.ifBlank { sheet?.bankId.orEmpty() }
+                if (bankId.isNotBlank()) loadQuestionsForBankAdmin(bankId)
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Failed to save question"
+            }
+        }
+    }
+
+    fun bulkImportCsvQuestionsAdmin(sheet: QuizSheet, rawCsvText: String) {
+        val parsed = parseCsvQuestions(rawCsvText)
+        if (parsed.isEmpty()) {
+            _actionMessage.value = "No valid rows found. Format: Question,OptionA,OptionB,OptionC,OptionD,Correct(A-D),Explanation"
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.bulkImportQuestionsAdmin(sheet, parsed)
+            _isBusy.value = false
+            res.onSuccess { count ->
+                _actionMessage.value = "Imported $count questions into ${sheet.titleEn}"
+                if (sheet.bankId.isNotBlank()) loadQuestionsForBankAdmin(sheet.bankId)
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Bulk import failed"
+            }
+        }
+    }
+
+    fun updateQuizSheetExamRulesAdmin(
+        sheetId: String,
+        perQuestionSeconds: Long,
+        autoAdvanceOnQuestionTimeout: Boolean,
+        allowQuestionBackNav: Boolean,
+        secureScreenEnabled: Boolean,
+        watermarkEnabled: Boolean,
+        allowReportDownload: Boolean,
+        generationMode: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateQuizSheetExamRulesAdmin(
+                sheetId = sheetId,
+                perQuestionSeconds = perQuestionSeconds,
+                autoAdvanceOnQuestionTimeout = autoAdvanceOnQuestionTimeout,
+                allowQuestionBackNav = allowQuestionBackNav,
+                secureScreenEnabled = secureScreenEnabled,
+                watermarkEnabled = watermarkEnabled,
+                allowReportDownload = allowReportDownload,
+                generationMode = generationMode
+            )
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Exam rules & protection saved" },
+                onFailure = { it.localizedMessage ?: "Failed to update exam rules" }
+            )
+        }
+    }
+
+    fun saveBrandingConfigAdmin(branding: BrandingConfig) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.saveBrandingConfig(branding)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Branding & contact settings saved" },
+                onFailure = { it.localizedMessage ?: "Failed to save branding" }
+            )
+        }
+    }
+
+    fun saveFeatureFlagsConfigAdmin(flags: FeatureFlagsConfig) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.saveFeatureFlagsConfig(flags)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Feature flags & version policy saved" },
+                onFailure = { it.localizedMessage ?: "Failed to save feature flags" }
+            )
+        }
+    }
+
+    fun saveAiSettingsAdmin(config: AiSettingsConfig) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.saveAiSettingsAdmin(config)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "AI settings saved" },
+                onFailure = { it.localizedMessage ?: "Failed to save AI settings" }
+            )
+        }
+    }
+
+    fun moderateLeaderboardResultAdmin(resultId: String, suspended: Boolean, reason: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = functionsRepository.moderateLeaderboardResult(resultId, suspended, reason)
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { if (suspended) "Result suspended from leaderboard" else "Result restored to leaderboard" },
+                onFailure = { it.localizedMessage ?: "Moderation action failed" }
+            )
+        }
+    }
+
+    fun runDiagnosticsCheckAdmin() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.runDiagnosticsCheck()
+            _isBusy.value = false
+            res.onSuccess { list ->
+                _diagnosticsChecks.value = list
+                _actionMessage.value = "Diagnostics complete (${list.size} checks)"
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "Diagnostics failed"
+            }
         }
     }
 
@@ -1434,10 +2098,176 @@ class AppViewModel(
         }
     }
 
-    private companion object {
-        const val TAG = "AppViewModel"
-        const val STOP_TIMEOUT_MS = 5000L
-        const val BOOTSTRAP_ADMIN_EMAIL = "mdaponww2025@gmail.com"
-        const val BOOTSTRAP_ADMIN_UID = "LLRnT87ftxSbKIFCp5iVUuFCwSr1"
+    companion object {
+        private const val TAG = "AppViewModel"
+        private const val STOP_TIMEOUT_MS = 5000L
+        private const val BOOTSTRAP_ADMIN_EMAIL = "mdaponww2025@gmail.com"
+        private const val BOOTSTRAP_ADMIN_UID = "LLRnT87ftxSbKIFCp5iVUuFCwSr1"
+
+        fun computeStreakDays(results: List<QuizResult>, nowMs: Long = System.currentTimeMillis()): Int {
+            if (results.isEmpty()) return 0
+            val dayMs = 86_400_000L
+            val activeDays = results.mapNotNull { it.createdAt?.toDate()?.time?.div(dayMs) }.toSet()
+            if (activeDays.isEmpty()) return 0
+            val today = nowMs / dayMs
+            var cursor = if (today in activeDays) today else if ((today - 1) in activeDays) today - 1 else return 0
+            var streak = 0
+            while (cursor in activeDays) {
+                streak++
+                cursor--
+            }
+            return streak
+        }
+
+        fun computeAchievements(
+            results: List<QuizResult>,
+            savedCount: Int,
+            unlockCount: Int,
+            nowMs: Long = System.currentTimeMillis()
+        ): List<AchievementBadge> {
+            val streak = computeStreakDays(results, nowMs)
+            val totalExams = results.size
+            val passedExams = results.count { it.passed }
+            val highAccuracy = results.count { it.percentage >= 80.0 }
+            return listOf(
+                AchievementBadge(
+                    id = "first_exam",
+                    titleEn = "First Step",
+                    titleBn = "প্রথম পদক্ষেপ",
+                    descriptionEn = "Complete your first exam",
+                    descriptionBn = "প্রথম পরীক্ষা সম্পন্ন করুন",
+                    unlocked = totalExams >= 1,
+                    progressLabel = "${totalExams.coerceAtMost(1)}/1"
+                ),
+                AchievementBadge(
+                    id = "five_exams",
+                    titleEn = "Dedicated Learner",
+                    titleBn = "নিবেদিত শিক্ষার্থী",
+                    descriptionEn = "Complete 5 exams",
+                    descriptionBn = "৫টি পরীক্ষা সম্পন্ন করুন",
+                    unlocked = totalExams >= 5,
+                    progressLabel = "${totalExams.coerceAtMost(5)}/5"
+                ),
+                AchievementBadge(
+                    id = "streak_3",
+                    titleEn = "3-Day Streak",
+                    titleBn = "৩ দিনের ধারাবাহিকতা",
+                    descriptionEn = "Practice for 3 consecutive days",
+                    descriptionBn = "টানা ৩ দিন অনুশীলন করুন",
+                    unlocked = streak >= 3,
+                    progressLabel = "${streak.coerceAtMost(3)}/3"
+                ),
+                AchievementBadge(
+                    id = "high_scorer",
+                    titleEn = "Honor Roll (80%+)",
+                    titleBn = "সম্মানজনক স্কোর (৮০%+)",
+                    descriptionEn = "Score 80% or higher in an exam",
+                    descriptionBn = "যেকোনো পরীক্ষায় ৮০% বা বেশি নম্বর পান",
+                    unlocked = highAccuracy >= 1,
+                    progressLabel = "${highAccuracy.coerceAtMost(1)}/1"
+                ),
+                AchievementBadge(
+                    id = "pass_master",
+                    titleEn = "Exam Champion",
+                    titleBn = "পরীক্ষায় দক্ষ",
+                    descriptionEn = "Pass 3 exams",
+                    descriptionBn = "৩টি পরীক্ষায় উত্তীর্ণ হোন",
+                    unlocked = passedExams >= 3,
+                    progressLabel = "${passedExams.coerceAtMost(3)}/3"
+                ),
+                AchievementBadge(
+                    id = "curator",
+                    titleEn = "Smart Reviser",
+                    titleBn = "স্মার্ট রিভাইজার",
+                    descriptionEn = "Save 3 questions or unlock a pack ($unlockCount)",
+                    descriptionBn = "৩টি প্রশ্ন সংরক্ষণ বা একটি প্যাক আনলক করুন",
+                    unlocked = savedCount >= 3 || unlockCount >= 1,
+                    progressLabel = "${savedCount.coerceAtMost(3)}/3"
+                )
+            )
+        }
+
+        fun parseCsvQuestions(rawText: String): List<CsvImportQuestionRow> {
+            return rawText.lines()
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !it.startsWith("#") }
+                .dropWhile { line ->
+                    val low = line.lowercase()
+                    low.startsWith("question,") || low.startsWith("questionen,") || low.startsWith("prompt,")
+                }
+                .mapNotNull { line ->
+                    val cols = splitCsvLine(line)
+                    if (cols.size < 6) return@mapNotNull null
+                    val qEn = cols[0].trim()
+                    val a = cols[1].trim()
+                    val b = cols[2].trim()
+                    val c = cols[3].trim()
+                    val d = cols[4].trim()
+                    val correct = cols[5].trim().uppercase().take(1)
+                    if (qEn.isBlank() || a.isBlank() || b.isBlank() || correct !in setOf("A", "B", "C", "D")) {
+                        return@mapNotNull null
+                    }
+                    CsvImportQuestionRow(
+                        questionTextEn = qEn,
+                        questionTextBn = cols.getOrNull(8)?.trim().orEmpty(),
+                        optionAEn = a,
+                        optionBEn = b,
+                        optionCEn = c,
+                        optionDEn = d,
+                        correctOption = correct,
+                        explanationEn = cols.getOrNull(6)?.trim().orEmpty(),
+                        difficulty = cols.getOrNull(7)?.trim()?.lowercase()
+                            ?.takeIf { it in setOf("easy", "medium", "hard") } ?: "medium",
+                        topic = cols.getOrNull(9)?.trim().orEmpty()
+                    )
+                }
+        }
+
+        private fun splitCsvLine(line: String): List<String> {
+            val out = mutableListOf<String>()
+            val cur = StringBuilder()
+            var inQuotes = false
+            var i = 0
+            while (i < line.length) {
+                val ch = line[i]
+                when {
+                    ch == '"' -> {
+                        if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+                            cur.append('"')
+                            i++
+                        } else {
+                            inQuotes = !inQuotes
+                        }
+                    }
+                    ch == ',' && !inQuotes -> {
+                        out += cur.toString()
+                        cur.clear()
+                    }
+                    else -> cur.append(ch)
+                }
+                i++
+            }
+            out += cur.toString()
+            return out
+        }
+
+        fun buildResultsCsvReport(results: List<QuizResult>): String {
+            val header = "ResultId,SheetCode,Title,UserId,Score,TotalMarks,Percentage,Passed,VerificationCode,AttemptNumber"
+            val rows = results.map { r ->
+                listOf(
+                    r.id,
+                    r.sheetCode,
+                    "\"${r.titleEn.replace("\"", "\"\"")}\"",
+                    r.userId,
+                    r.score.toString(),
+                    r.totalMarks.toString(),
+                    "%.1f".format(r.percentage),
+                    r.passed.toString(),
+                    r.verificationCode,
+                    r.attemptNumber.toString()
+                ).joinToString(",")
+            }
+            return (listOf(header) + rows).joinToString("\n")
+        }
     }
 }

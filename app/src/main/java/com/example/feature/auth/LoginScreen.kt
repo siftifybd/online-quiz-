@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +55,7 @@ import com.example.core.localization.AppLanguage
 import com.example.core.localization.strings
 import com.example.core.theme.AcademicDisplayFont
 import com.example.data.model.BannerItem
+import com.example.data.model.LoginSliderSettings
 
 @Composable
 fun LoginScreen(
@@ -69,12 +71,23 @@ fun LoginScreen(
     onFacebookClick: () -> Unit,
     onGithubClick: () -> Unit = {},
     authBanners: List<BannerItem> = emptyList(),
+    loginSliderSettings: LoginSliderSettings = LoginSliderSettings(),
     onNavigateToRegister: () -> Unit
 ) {
     val s = strings()
     val focusManager = LocalFocusManager.current
     val textToolbar = LocalTextToolbar.current
     val scrollState = rememberScrollState()
+
+    LaunchedEffect(uiState.bannerError, uiState.bannerIsForEmailForm) {
+        if (!uiState.bannerError.isNullOrBlank()) {
+            if (uiState.bannerIsForEmailForm) {
+                scrollState.animateScrollTo(scrollState.maxValue)
+            } else {
+                scrollState.animateScrollTo(0)
+            }
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -118,14 +131,17 @@ fun LoginScreen(
                     testTagPrefix = "login"
                 )
 
-                Spacer(Modifier.height(if (isCompactHeight) 6.dp else 8.dp))
+                if (loginSliderSettings.enabled && loginSliderSettings.showOnLogin) {
+                    Spacer(Modifier.height(if (isCompactHeight) 6.dp else 8.dp))
 
-                AuthHeroSlider(
-                    banners = authBanners,
-                    compact = isCompactHeight,
-                    isRegister = false,
-                    modifier = Modifier.testTag("auth_hero_slider")
-                )
+                    AuthHeroSlider(
+                        banners = authBanners,
+                        compact = isCompactHeight,
+                        isRegister = false,
+                        sliderSettings = loginSliderSettings,
+                        modifier = Modifier.testTag("auth_hero_slider")
+                    )
+                }
             }
 
             // INDEPENDENTLY SCROLLABLE PREMIUM FORM SHEET
@@ -182,10 +198,12 @@ fun LoginScreen(
                             )
                         }
 
-                        AuthStatusBanner(
-                            errorMessage = uiState.bannerError,
-                            successMessage = uiState.bannerSuccess
-                        )
+                        if (!uiState.bannerIsForEmailForm) {
+                            AuthStatusBanner(
+                                errorMessage = uiState.bannerError,
+                                successMessage = uiState.bannerSuccess
+                            )
+                        }
 
                         GoogleFullWidthButton(
                             text = s.continueWithGoogle,
@@ -227,6 +245,7 @@ fun LoginScreen(
                             onValueChange = onEmailChanged,
                             placeholder = s.emailAddressHint,
                             leadingIcon = Icons.Rounded.Email,
+                            fieldTestTag = "login_email_field",
                             errorText = AuthViewModel.validationErrorMessage(uiState.loginEmailError, s),
                             enabled = !uiState.isSubmitting,
                             keyboardOptions = KeyboardOptions(
@@ -241,6 +260,7 @@ fun LoginScreen(
                             onValueChange = onPasswordChanged,
                             placeholder = s.passwordHint,
                             leadingIcon = Icons.Rounded.Lock,
+                            fieldTestTag = "login_password_field",
                             errorText = AuthViewModel.validationErrorMessage(uiState.loginPasswordError, s),
                             isPassword = true,
                             passwordVisible = uiState.loginPasswordVisible,
@@ -318,6 +338,14 @@ fun LoginScreen(
                                     color = AuthPalette.LinkPurple
                                 )
                             }
+                        }
+
+                        if (uiState.bannerIsForEmailForm) {
+                            AuthStatusBanner(
+                                errorMessage = uiState.bannerError,
+                                successMessage = uiState.bannerSuccess,
+                                modifier = Modifier.testTag("login_email_error_banner")
+                            )
                         }
 
                         AuthPrimaryGradientButton(

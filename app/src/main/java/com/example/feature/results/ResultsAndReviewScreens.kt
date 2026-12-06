@@ -31,6 +31,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Flag
@@ -44,6 +47,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -57,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,21 +85,25 @@ import com.example.core.common.UiState
 import com.example.core.localization.LocalAppLanguage
 import com.example.core.localization.bilingualText
 import com.example.core.localization.formatNumberForLanguage
+import com.example.core.localization.localizedOptionLabel
 import com.example.core.localization.strings
 import com.example.core.theme.LocalReduceMotion
 import com.example.core.theme.QuizSemanticColors
 import com.example.data.model.AnswerReviewItem
+import com.example.data.model.BrandingConfig
 import com.example.data.model.QuizResult
 import com.example.data.model.SubjectItem
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ResultsDashboardScreen(
     resultsState: UiState<List<QuizResult>>,
     subjects: List<SubjectItem> = emptyList(),
     showLeaderboard: Boolean = true,
     onOpenLeaderboard: () -> Unit = {},
-    onOpenResultDetail: (QuizResult) -> Unit
+    onOpenResultDetail: (QuizResult) -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
@@ -104,10 +113,15 @@ fun ResultsDashboardScreen(
 
     val subjectLookup = remember(subjects) { subjects.associateBy { it.id } }
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = resultsState is UiState.Loading,
+        onRefresh = onRetry,
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -133,7 +147,7 @@ fun ResultsDashboardScreen(
 
         when (resultsState) {
             is UiState.Loading -> item { SkeletonCard(heightDp = 120) }
-            is UiState.Error -> item { ErrorStateCard(resultsState.message, onRetry = {}) }
+            is UiState.Error -> item { ErrorStateCard(resultsState.message, onRetry = onRetry) }
             is UiState.Success -> {
                 val results = resultsState.data
                 if (results.isEmpty()) {
@@ -319,6 +333,7 @@ fun ResultsDashboardScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -338,6 +353,7 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 @Composable
 fun ResultDetailScreen(
     result: QuizResult,
+    branding: BrandingConfig = BrandingConfig(),
     onBack: () -> Unit,
     onReviewAnswers: () -> Unit,
     onRetake: () -> Unit,
@@ -356,29 +372,47 @@ fun ResultDetailScreen(
     )
     val primaryColor = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val certCode = "${result.sheetCode}-${result.id.take(6).uppercase()}"
+    val certCode = result.verificationCode.ifBlank { "${result.sheetCode}-${result.id.take(6).uppercase()}" }
+    val brandTitle = branding.brandName.ifBlank { branding.appDisplayName.ifBlank { s.appName } }
+    val orgLine = listOf(branding.organizationName, branding.ownerName).filter { it.isNotBlank() }.joinToString(" • ")
+    val contactLine = listOf(branding.contactPhone, branding.contactEmail, branding.websiteUrl).filter { it.isNotBlank() }.joinToString(" | ")
+    val reportAllowed = result.allowReportDownload
 
     fun shareCertificateSummary() {
+        if (!reportAllowed) return
         val shareText = buildString {
-            appendLine("Online Quiz — Verified Result")
+            appendLine("$brandTitle — ${branding.reportHeader.ifBlank { "Verified Result" }}")
+            if (orgLine.isNotBlank()) appendLine(orgLine)
             appendLine(title)
+            if (result.generatedSheetNumber.isNotBlank()) {
+                appendLine("Paper #: ${result.generatedSheetNumber} (${s.attemptNumberLabel} #${result.attemptNumber})")
+            } else {
+                appendLine("${s.attemptNumberLabel}: #${result.attemptNumber}")
+            }
             appendLine("Score: ${result.score}/${result.totalMarks} (${result.percentage.roundToInt()}%)")
             appendLine("Accuracy: ${result.accuracy.roundToInt()}%")
-            if (result.certificateEnabled && result.passed) {
-                appendLine("Certificate Code: $certCode")
-            }
+            appendLine("${s.verificationCodeLabel}: $certCode")
+            if (contactLine.isNotBlank()) appendLine(contactLine)
+            if (branding.reportFooter.isNotBlank()) appendLine(branding.reportFooter)
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "$title — Online Quiz Result")
+            putExtra(Intent.EXTRA_SUBJECT, "$title — $brandTitle Result")
             putExtra(Intent.EXTRA_TEXT, shareText)
         }
         context.startActivity(Intent.createChooser(intent, s.shareCertificateBtn))
     }
 
     fun printCertificateSummary() {
+        if (!reportAllowed) return
+        val safeBrand = TextUtils.htmlEncode(brandTitle)
+        val safeHeader = TextUtils.htmlEncode(branding.reportHeader.ifBlank { "Official Performance Report" })
+        val safeOrg = TextUtils.htmlEncode(orgLine)
+        val safeContact = TextUtils.htmlEncode(contactLine)
+        val safeFooter = TextUtils.htmlEncode(branding.reportFooter.ifBlank { "Verified by $brandTitle" })
         val safeTitle = TextUtils.htmlEncode(title)
         val safeCode = TextUtils.htmlEncode(certCode)
+        val safePaperNo = TextUtils.htmlEncode(result.generatedSheetNumber.ifBlank { result.sheetCode })
         val statusText = TextUtils.htmlEncode(if (result.passed) s.passedLabel else s.failedLabel)
         val html = """
             <!DOCTYPE html>
@@ -387,20 +421,23 @@ fun ResultDetailScreen(
               <meta charset="utf-8" />
               <style>
                 body { font-family: sans-serif; padding: 32px; color: #0f172a; }
-                .card { border: 3px solid #4338ca; border-radius: 14px; padding: 28px; }
-                h1 { margin: 0 0 6px; color: #312e81; font-size: 24px; }
-                .sub { color: #475569; margin-bottom: 20px; }
+                .card { border: 3px solid #FF873D; border-radius: 14px; padding: 28px; }
+                h1 { margin: 0 0 4px; color: #0f172a; font-size: 22px; }
+                .org { color: #F45191; font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+                .sub { color: #475569; margin-bottom: 16px; }
                 .grid { display: table; width: 100%; border-collapse: collapse; margin-top: 16px; }
                 .row { display: table-row; }
                 .cell { display: table-cell; padding: 8px 0; border-bottom: 1px solid #e2e8f0; }
                 .label { color: #64748b; }
                 .val { font-weight: 700; text-align: right; }
-                .badge { display: inline-block; background: #e0e7ff; color: #3730a3; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 13px; }
+                .badge { display: inline-block; background: #FFF0E5; color: #C2410C; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 13px; }
+                .footer { margin-top: 20px; font-size: 12px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 10px; }
               </style>
             </head>
             <body>
               <div class="card">
-                <h1>Online Quiz — Official Result Summary</h1>
+                <div class="org">$safeBrand ${if (safeOrg.isNotBlank()) "— $safeOrg" else ""}</div>
+                <h1>$safeHeader</h1>
                 <div class="sub">$safeTitle</div>
                 <span class="badge">$statusText</span>
                 <div class="grid">
@@ -408,7 +445,12 @@ fun ResultDetailScreen(
                   <div class="row"><div class="cell label">Accuracy</div><div class="cell val">${result.accuracy.roundToInt()}%</div></div>
                   <div class="row"><div class="cell label">Correct / Incorrect / Skipped</div><div class="cell val">${result.correctCount} / ${result.incorrectCount} / ${result.skippedCount}</div></div>
                   <div class="row"><div class="cell label">Time Taken</div><div class="cell val">${result.timeTakenSeconds}s</div></div>
+                  <div class="row"><div class="cell label">Attempt / Paper Ref</div><div class="cell val">#${result.attemptNumber} ($safePaperNo)</div></div>
                   <div class="row"><div class="cell label">Verification Code</div><div class="cell val">$safeCode</div></div>
+                </div>
+                <div class="footer">
+                  <div>$safeFooter</div>
+                  ${if (safeContact.isNotBlank()) "<div>$safeContact</div>" else ""}
                 </div>
               </div>
             </body>
@@ -421,7 +463,7 @@ fun ResultDetailScreen(
             override fun onPageFinished(view: WebView?, url: String?) {
                 val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
                 val adapter = webView.createPrintDocumentAdapter("OnlineQuiz_Result_$certCode")
-                printManager.print("OnlineQuiz Result - $certCode", adapter, PrintAttributes.Builder().build())
+                printManager.print("$brandTitle Result - $certCode", adapter, PrintAttributes.Builder().build())
             }
         }
         webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
@@ -437,10 +479,18 @@ fun ResultDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = ::printCertificateSummary, modifier = Modifier.testTag("print_result_button")) {
+                    IconButton(
+                        onClick = ::printCertificateSummary,
+                        enabled = reportAllowed,
+                        modifier = Modifier.testTag("print_result_button")
+                    ) {
                         Icon(Icons.Rounded.Print, contentDescription = s.printCertificateBtn)
                     }
-                    IconButton(onClick = ::shareCertificateSummary, modifier = Modifier.testTag("share_result_button")) {
+                    IconButton(
+                        onClick = ::shareCertificateSummary,
+                        enabled = reportAllowed,
+                        modifier = Modifier.testTag("share_result_button")
+                    ) {
                         Icon(Icons.Rounded.Share, contentDescription = s.shareCertificateBtn)
                     }
                 }
@@ -501,12 +551,39 @@ fun ResultDetailScreen(
                         Text(s.timeTakenLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("${result.timeTakenSeconds}s", fontWeight = FontWeight.SemiBold)
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(s.attemptNumberLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = if (result.generatedSheetNumber.isNotBlank()) "#${result.attemptNumber} (${result.generatedSheetNumber})"
+                            else "#${result.attemptNumber}",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(s.verificationCodeLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(certCode, fontWeight = FontWeight.SemiBold)
+                    }
                     if (result.rank != null) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Rank", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("#${result.rank}", fontWeight = FontWeight.SemiBold)
                         }
                     }
+                }
+            }
+
+            if (!reportAllowed) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth().testTag("report_download_blocked_notice")
+                ) {
+                    Text(
+                        text = s.reportDownloadBlockedNotice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
                 }
             }
 
@@ -525,10 +602,18 @@ fun ResultDetailScreen(
                             Text("Verifiable Certificate", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text("Code: $certCode", style = MaterialTheme.typography.bodySmall)
                         }
-                        IconButton(onClick = ::printCertificateSummary) {
+                        IconButton(
+                            onClick = ::printCertificateSummary,
+                            enabled = reportAllowed,
+                            modifier = Modifier.testTag("result_print_certificate_btn")
+                        ) {
                             Icon(Icons.Rounded.Print, contentDescription = s.printCertificateBtn)
                         }
-                        IconButton(onClick = ::shareCertificateSummary) {
+                        IconButton(
+                            onClick = ::shareCertificateSummary,
+                            enabled = reportAllowed,
+                            modifier = Modifier.testTag("result_share_certificate_btn")
+                        ) {
                             Icon(Icons.Rounded.Share, contentDescription = s.shareCertificateBtn)
                         }
                     }
@@ -565,6 +650,12 @@ fun ResultDetailScreen(
 fun AnswerReviewScreen(
     result: QuizResult,
     reviewsState: UiState<List<AnswerReviewItem>>,
+    savedQuestionIds: Set<String> = emptySet(),
+    onToggleSaveQuestion: (AnswerReviewItem) -> Unit = {},
+    aiExplainEnabled: Boolean = false,
+    explainingQuestionId: String? = null,
+    aiExplanations: Map<String, String> = emptyMap(),
+    onExplainWithAi: (AnswerReviewItem) -> Unit = {},
     onBack: () -> Unit,
     onReportQuestion: (questionId: String, reason: String) -> Unit
 ) {
@@ -628,6 +719,10 @@ fun AnswerReviewScreen(
             is UiState.Error -> Column(modifier = Modifier.padding(padding).padding(16.dp)) { ErrorStateCard(reviewsState.message, onRetry = onBack) }
             is UiState.Success -> {
                 val items = reviewsState.data
+                var wrongOnly by remember { mutableStateOf(false) }
+                val displayedItems = remember(items, wrongOnly) {
+                    if (wrongOnly) items.filter { it.status != "correct" } else items
+                }
                 if (items.isEmpty()) {
                     Column(modifier = Modifier.padding(padding).padding(16.dp)) {
                         EmptyStateView(title = s.emptyTitle, subtitle = s.emptySubtitle)
@@ -638,7 +733,31 @@ fun AnswerReviewScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(items, key = { it.questionId }) { item ->
+                        item(key = "review_filter_row") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = !wrongOnly,
+                                    onClick = { wrongOnly = false },
+                                    label = { Text("${s.filterAll} (${items.size})") },
+                                    modifier = Modifier.testTag("review_filter_all")
+                                )
+                                FilterChip(
+                                    selected = wrongOnly,
+                                    onClick = { wrongOnly = true },
+                                    label = { Text("${s.wrongOnlyFilterLabel} (${items.count { it.status != "correct" }})") },
+                                    modifier = Modifier.testTag("review_filter_wrong")
+                                )
+                            }
+                        }
+                        if (displayedItems.isEmpty()) {
+                            item(key = "review_empty_filtered") {
+                                EmptyStateView(title = s.emptyTitle, subtitle = s.emptySubtitle)
+                            }
+                        }
+                        items(displayedItems, key = { it.questionId }) { item ->
                             val (qText, _) = bilingualText(item.questionTextEn, item.questionTextBn, lang)
                             val (exp, _) = bilingualText(item.explanationEn, item.explanationBn, lang)
                             val badgeColor = when (item.status) {
@@ -657,17 +776,65 @@ fun AnswerReviewScreen(
                                             containerColor = badgeColor.copy(alpha = 0.2f),
                                             contentColor = badgeColor
                                         )
-                                        TextButton(onClick = { reportTargetId = item.questionId }) {
-                                            Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(s.reportQuestionBtn)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            val isSaved = item.questionId in savedQuestionIds
+                                            IconButton(
+                                                onClick = { onToggleSaveQuestion(item) },
+                                                modifier = Modifier.testTag("bookmark_q_${item.questionId}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                    contentDescription = if (isSaved) s.removeBookmarkLabel else s.bookmarkQuestionLabel,
+                                                    tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            TextButton(onClick = { reportTargetId = item.questionId }) {
+                                                Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(s.reportQuestionBtn)
+                                            }
                                         }
                                     }
                                     Text("${item.order}. $qText", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    Text("Selected: ${item.selectedOption ?: "—"}  •  Correct: ${item.correctOption}  •  Marks: ${item.marksDelta}", style = MaterialTheme.typography.bodyMedium)
+                                    val selLabel = item.selectedOption?.let { localizedOptionLabel(it, lang) } ?: "—"
+                                    val corLabel = localizedOptionLabel(item.correctOption, lang)
+                                    Text("Selected: $selLabel  •  Correct: $corLabel  •  Marks: ${item.marksDelta}", style = MaterialTheme.typography.bodyMedium)
                                     if (exp.isNotBlank()) {
                                         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
                                             Text(exp, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                                        }
+                                    }
+                                    val aiExplanation = aiExplanations[item.questionId]
+                                    if (!aiExplanation.isNullOrBlank()) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.fillMaxWidth().testTag("ai_explanation_box_${item.questionId}")
+                                        ) {
+                                            Text(
+                                                aiExplanation,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(10.dp)
+                                            )
+                                        }
+                                    }
+                                    if (aiExplainEnabled) {
+                                        val isExplainingThis = explainingQuestionId == item.questionId
+                                        OutlinedButton(
+                                            onClick = { onExplainWithAi(item) },
+                                            enabled = explainingQuestionId == null,
+                                            modifier = Modifier.fillMaxWidth().testTag("explain_ai_btn_${item.questionId}")
+                                        ) {
+                                            if (isExplainingThis) {
+                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(s.explainingWithAiLabel)
+                                            } else {
+                                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(s.aiExplainBtn)
+                                            }
                                         }
                                     }
                                 }

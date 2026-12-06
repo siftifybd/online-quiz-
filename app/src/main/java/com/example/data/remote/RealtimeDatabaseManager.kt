@@ -42,6 +42,22 @@ data class RtdbHighScore(
     val achievedAt: Long = 0L
 )
 
+@IgnoreExtraProperties
+data class RtdbPushEvent(
+    val noticeId: String = "",
+    val title: String = "",
+    val titleBn: String = "",
+    val body: String = "",
+    val bodyBn: String = "",
+    val category: String = "announcements",
+    val deepLink: String = "",
+    val targetAudience: String = "all",
+    val targetUserId: String = "",
+    val targetCount: Long = 0L,
+    val pushedAtMs: Long = 0L,
+    val versionMs: Long = 0L
+)
+
 /**
  * Centralized Firebase Authentication & Realtime Database initializer and typed data access helper.
  * Mirrors the flat scalable schema defined in /database.schema.json and secured by /database.rules.json.
@@ -195,5 +211,25 @@ object RealtimeDatabaseManager {
         if (current == null || entry.score >= current.score) {
             ref.setValue(entry).await()
         }
+    }
+
+    fun observePushEvents(db: FirebaseDatabase = initializeDatabase()): Flow<List<RtdbPushEvent>> = callbackFlow {
+        val query = pushEventsRef(db).orderByChild("pushedAtMs").limitToLast(25)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val events = snapshot.children.mapNotNull { child ->
+                    child.getValue(RtdbPushEvent::class.java)?.let { ev ->
+                        if (ev.noticeId.isBlank()) ev.copy(noticeId = child.key.orEmpty()) else ev
+                    }
+                }.sortedByDescending { it.pushedAtMs }
+                trySend(events)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                trySend(emptyList())
+            }
+        }
+        query.addValueEventListener(listener)
+        awaitClose { query.removeEventListener(listener) }
     }
 }

@@ -86,6 +86,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.BuildConfig
@@ -503,8 +505,7 @@ fun SettingsScreen(
     onSetNotifyAnnouncements: (Boolean) -> Unit = {},
     onSetNotifySupport: (Boolean) -> Unit = {},
     onSetQuietHours: (Boolean) -> Unit = {},
-    onPushPermissionGranted: () -> Unit = {},
-    onSendTestPush: () -> Unit = {}
+    onPushPermissionGranted: () -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
@@ -516,6 +517,15 @@ fun SettingsScreen(
     val fcmToken by OnlineQuizMessagingService.fcmTokenFlow.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
+        OnlineQuizMessagingService.refreshCachedTokenState(context)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val nowGranted = OnlineQuizMessagingService.isPushPermissionGranted(context)
+        if (!pushGranted && nowGranted) {
+            onPushPermissionGranted()
+        }
+        pushGranted = nowGranted
         OnlineQuizMessagingService.refreshCachedTokenState(context)
     }
 
@@ -590,7 +600,8 @@ fun SettingsScreen(
                         AppThemeId.ROYAL_INDIGO to "Royal Indigo",
                         AppThemeId.EMERALD_FOCUS to "Emerald Focus",
                         AppThemeId.LIGHT_ACADEMIC to "Light Academic",
-                        AppThemeId.SUNSET_CORAL to s.sunsetCoralTheme
+                        AppThemeId.SUNSET_CORAL to s.sunsetCoralTheme,
+                        AppThemeId.ORANGE_PINK to s.orangePinkTheme
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -661,10 +672,6 @@ fun SettingsScreen(
                         if (!pushGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             Button(onClick = { permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
                                 Text(s.enablePushBtn)
-                            }
-                        } else {
-                            Button(onClick = onSendTestPush) {
-                                Text(s.testPushBtn)
                             }
                         }
                         if (!fcmToken.isNullOrBlank()) {

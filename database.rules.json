@@ -19,8 +19,18 @@
     },
 
     "auto_payments": {
-      ".read": false,
-      ".write": false
+      ".read": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)",
+      ".write": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)"
+    },
+
+    "Auto Pay": {
+      ".read": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)",
+      ".write": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)"
+    },
+
+    "sms_inbox": {
+      ".read": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)",
+      ".write": "auth != null && (auth.uid === 'LLRnT87ftxSbKIFCp5iVUuFCwSr1' || (auth.token.email === 'mdaponww2025@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || root.child('admins').child(auth.uid).val() === true || root.child('admins').child(auth.uid).child('active').val() === true)"
     },
 
     "backups": {

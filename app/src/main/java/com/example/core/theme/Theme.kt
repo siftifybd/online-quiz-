@@ -38,12 +38,16 @@ fun OnlineQuizTheme(
 ) {
     val systemDark = isSystemInDarkTheme()
     val baseScheme = when (appearance.themeMode) {
-        AppThemeMode.LIGHT -> LightAcademicColors
+        AppThemeMode.LIGHT -> when (appearance.themeId) {
+            AppThemeId.ORANGE_PINK -> OrangePinkLightColors
+            else -> LightAcademicColors
+        }
         AppThemeMode.DARK -> when (appearance.themeId) {
             AppThemeId.MIDNIGHT_NAVY, AppThemeId.LIGHT_ACADEMIC -> MidnightNavyDarkColors
             AppThemeId.ROYAL_INDIGO -> RoyalIndigoDarkColors
             AppThemeId.EMERALD_FOCUS -> EmeraldFocusDarkColors
             AppThemeId.SUNSET_CORAL -> SunsetCoralDarkColors
+            AppThemeId.ORANGE_PINK -> OrangePinkDarkColors
         }
         AppThemeMode.SYSTEM -> when (appearance.themeId) {
             AppThemeId.MIDNIGHT_NAVY -> MidnightNavyDarkColors
@@ -51,6 +55,7 @@ fun OnlineQuizTheme(
             AppThemeId.EMERALD_FOCUS -> EmeraldFocusDarkColors
             AppThemeId.SUNSET_CORAL -> SunsetCoralDarkColors
             AppThemeId.LIGHT_ACADEMIC -> if (systemDark) MidnightNavyDarkColors else LightAcademicColors
+            AppThemeId.ORANGE_PINK -> if (systemDark) OrangePinkDarkColors else OrangePinkLightColors
         }
     }
     val isLight = baseScheme.background.luminance() > 0.5f

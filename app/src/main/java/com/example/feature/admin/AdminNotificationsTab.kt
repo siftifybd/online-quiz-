@@ -63,10 +63,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.common.EmptyStateView
 import com.example.core.common.StatusBadge
 import com.example.core.common.dismissFocusAndTextToolbar
+import com.example.core.localization.LocalAppLanguage
 import com.example.core.localization.strings
 import com.example.core.notifications.OnlineQuizMessagingService
 import com.example.core.theme.QuizSemanticColors
@@ -102,15 +105,18 @@ internal fun AdminNotificationsCenterSection(
         category: String,
         deepLink: String,
         scheduledAtMs: Long,
-        forceSendNow: Boolean
+        forceSendNow: Boolean,
+        targetAudience: String,
+        targetUserId: String
     ) -> Unit,
     onPushScheduledNow: (GlobalAnnouncement) -> Unit,
+    onResendNotice: (GlobalAnnouncement) -> Unit = {},
     onDeleteNotification: (String) -> Unit,
     onDispatchDueNow: () -> Unit,
-    onSavePushConfig: (webPushVapidKey: String, pushEnabled: Boolean, autoDispatchScheduled: Boolean) -> Unit,
-    onSendTestPush: () -> Unit
+    onSavePushConfig: (webPushVapidKey: String, pushEnabled: Boolean, autoDispatchScheduled: Boolean) -> Unit
 ) {
     val s = strings()
+    val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -126,6 +132,18 @@ internal fun AdminNotificationsCenterSection(
         OnlineQuizMessagingService.refreshCachedTokenState(context)
     }
 
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val nowGranted = OnlineQuizMessagingService.isPushPermissionGranted(context)
+        if (!pushPermGranted && nowGranted) {
+            val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }.getOrDefault("")
+            scope.launch {
+                OnlineQuizMessagingService.syncFcmTokenIfEligible(context, uid, lang.code, forceRetry = true)
+            }
+        }
+        pushPermGranted = nowGranted
+        OnlineQuizMessagingService.refreshCachedTokenState(context)
+    }
+
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -133,7 +151,7 @@ internal fun AdminNotificationsCenterSection(
         if (pushPermGranted) {
             val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }.getOrDefault("")
             scope.launch {
-                OnlineQuizMessagingService.syncFcmTokenIfEligible(context, uid, "en", forceRetry = true)
+                OnlineQuizMessagingService.syncFcmTokenIfEligible(context, uid, lang.code, forceRetry = true)
             }
         }
     }
@@ -172,6 +190,8 @@ internal fun AdminNotificationsCenterSection(
         var editBody by remember(target.id) { mutableStateOf(target.bodyEn) }
         var editCategory by remember(target.id) { mutableStateOf(target.category.ifBlank { "announcements" }) }
         var editDeepLink by remember(target.id) { mutableStateOf(target.deepLink.orEmpty()) }
+        var editAudience by remember(target.id) { mutableStateOf(target.targetAudience.ifBlank { "all" }) }
+        var editTargetUser by remember(target.id) { mutableStateOf(target.targetUserId.orEmpty()) }
         var editDelayMins by remember(target.id) {
             val remainingMin = if (target.scheduledAtMs > System.currentTimeMillis()) {
                 ((target.scheduledAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
@@ -198,6 +218,27 @@ internal fun AdminNotificationsCenterSection(
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth().testTag("edit_notice_body_input")
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = editAudience == "all",
+                            onClick = { editAudience = "all" },
+                            label = { Text(s.targetAllUsersLabel) }
+                        )
+                        FilterChip(
+                            selected = editAudience == "user",
+                            onClick = { editAudience = "user" },
+                            label = { Text(s.targetSpecificUserLabel) }
+                        )
+                    }
+                    if (editAudience == "user") {
+                        OutlinedTextField(
+                            value = editTargetUser,
+                            onValueChange = { editTargetUser = it },
+                            label = { Text(s.targetUidOrEmailHint) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         categories.forEach { cat ->
                             FilterChip(
@@ -214,23 +255,21 @@ internal fun AdminNotificationsCenterSection(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (target.status == "scheduled") {
-                        OutlinedTextField(
-                            value = editDelayMins,
-                            onValueChange = { editDelayMins = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Reschedule in minutes (blank = send now)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    OutlinedTextField(
+                        value = editDelayMins,
+                        onValueChange = { editDelayMins = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Reschedule in minutes (blank = keep/send now)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         val mins = editDelayMins.toLongOrNull() ?: 0L
-                        val schedMs = if (target.status == "scheduled" && mins > 0L) {
+                        val schedMs = if (mins > 0L) {
                             System.currentTimeMillis() + mins * 60_000L
                         } else {
                             0L
@@ -243,11 +282,14 @@ internal fun AdminNotificationsCenterSection(
                             editCategory,
                             editDeepLink,
                             schedMs,
-                            sendNow
+                            sendNow,
+                            editAudience,
+                            editTargetUser
                         )
                         editingNotice = null
                     },
-                    enabled = editTitle.isNotBlank() && editBody.isNotBlank(),
+                    enabled = editTitle.isNotBlank() && editBody.isNotBlank() &&
+                        (editAudience != "user" || editTargetUser.isNotBlank()),
                     modifier = Modifier.testTag("save_edit_notice_btn")
                 ) {
                     Text(s.saveBtn)
@@ -448,12 +490,16 @@ internal fun AdminNotificationsCenterSection(
                     )
                 }
 
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
                         if (pushPermGranted) s.pushPermissionGrantedLabel else s.pushPermissionDeniedLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (pushPermGranted) QuizSemanticColors.Correct else MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
                     if (!pushPermGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         Button(
@@ -461,6 +507,14 @@ internal fun AdminNotificationsCenterSection(
                             modifier = Modifier.testTag("admin_request_push_perm_btn")
                         ) { Text(s.enablePushBtn) }
                     }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(OnlineQuizMessagingService.buildNotificationSettingsIntent(context))
+                            }
+                        },
+                        modifier = Modifier.testTag("admin_open_os_notif_settings_btn")
+                    ) { Text(s.openNotificationSettingsBtn) }
                 }
 
                 val currentTokenText = fcmToken ?: installations.firstOrNull()?.token.orEmpty()
@@ -504,12 +558,6 @@ internal fun AdminNotificationsCenterSection(
                         Spacer(Modifier.width(4.dp))
                         Text(s.refreshTokenBtn)
                     }
-                    Button(
-                        onClick = onSendTestPush,
-                        modifier = Modifier.testTag("admin_test_push_btn")
-                    ) {
-                        Text(s.testPushBtn)
-                    }
                 }
 
                 HorizontalDivider()
@@ -546,6 +594,36 @@ internal fun AdminNotificationsCenterSection(
                         Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(s.pushNowBtn)
+                    }
+                }
+
+                if (installations.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        "${s.registeredDevicesLabel} (${installations.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    installations.take(6).forEach { inst ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${inst.platform.uppercase()} • ${inst.userId.take(10)}… • ${inst.token.take(14)}…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = inst.language.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
@@ -605,7 +683,7 @@ internal fun AdminNotificationsCenterSection(
                             }
                         }
                         Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (isScheduled) {
                                 Button(
                                     onClick = { onPushScheduledNow(notice) },
@@ -613,6 +691,16 @@ internal fun AdminNotificationsCenterSection(
                                     modifier = Modifier.testTag("push_now_${notice.id}")
                                 ) {
                                     Text(s.pushNowBtn)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { onResendNotice(notice) },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.testTag("resend_push_${notice.id}")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(s.resendPushBtn)
                                 }
                             }
                             OutlinedButton(

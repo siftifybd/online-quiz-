@@ -87,6 +87,10 @@ data class CategoryItem(
     val subjectId: String = "",
     val nameEn: String = "",
     val nameBn: String = "",
+    val descriptionEn: String = "",
+    val descriptionBn: String = "",
+    val iconName: String = "category",
+    val coverImageUrl: String = "",
     val parentId: String? = null,
     val order: Long = 0L,
     val archived: Boolean = false,
@@ -109,6 +113,16 @@ data class QuizSheet(
     val syllabusBn: String? = null,
     val questionCount: Long = 10L,
     val durationSeconds: Long = 600L,
+    val perQuestionSeconds: Long = 0L,
+    val autoAdvanceOnQuestionTimeout: Boolean = true,
+    val allowQuestionBackNav: Boolean = true,
+    val secureScreenEnabled: Boolean = true,
+    val watermarkEnabled: Boolean = true,
+    val allowReportDownload: Boolean = true,
+    val generationMode: String = "common",
+    val randomizeQuestionOrder: Boolean = false,
+    val randomizeOptions: Boolean = false,
+    val markTimeoutUnansweredAsSkipped: Boolean = true,
     val marksPerQuestion: Double = 1.0,
     val negativeMarks: Double = 0.0,
     val passPercentage: Long = 40L,
@@ -169,6 +183,22 @@ data class QuizSession(
     val answerPolicy: String = "lock_on_first_select",
     val pauseOnNetworkLoss: Boolean = false,
     val durationSeconds: Long = 600L,
+    val perQuestionSeconds: Long = 0L,
+    val autoAdvanceOnQuestionTimeout: Boolean = true,
+    val allowQuestionBackNav: Boolean = true,
+    val secureScreenEnabled: Boolean = true,
+    val watermarkEnabled: Boolean = true,
+    val allowReportDownload: Boolean = true,
+    val generationMode: String = "common",
+    val randomizeQuestionOrder: Boolean = false,
+    val randomizeOptions: Boolean = false,
+    val markTimeoutUnansweredAsSkipped: Boolean = true,
+    val currentQuestionIndex: Long = 0L,
+    val questionDeadlinesMs: Map<String, Long> = emptyMap(),
+    val optionKeyMap: Map<String, List<String>> = emptyMap(),
+    val attemptNumber: Long = 1L,
+    val generatedSheetNumber: String = "",
+    val assignmentId: String = "",
     val marksPerQuestion: Double = 1.0,
     val negativeMarks: Double = 0.0,
     val questionCount: Long = 0L,
@@ -217,6 +247,12 @@ data class QuizResult(
     val published: Boolean = true,
     val answersReleased: Boolean = true,
     val certificateEnabled: Boolean = false,
+    val allowReportDownload: Boolean = true,
+    val attemptNumber: Long = 1L,
+    val generatedSheetNumber: String = "",
+    val leaderboardSuspended: Boolean = false,
+    val moderationReason: String = "",
+    val verificationCode: String = "",
     val rewardEarnedBdt: Double = 0.0,
     val rank: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -266,6 +302,7 @@ data class NotificationItem(
     val deepLink: String? = null,
     val read: Boolean = false,
     val archived: Boolean = false,
+    val versionMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -286,6 +323,7 @@ data class GlobalAnnouncement(
     val scheduledAtMs: Long = 0L,
     val sentAtMs: Long = 0L,
     val deliveredCount: Long = 0L,
+    val versionMs: Long = 0L,
     val createdBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -414,7 +452,8 @@ data class AppPublicConfig(
         "royal_indigo",
         "emerald_focus",
         "light_academic",
-        "sunset_coral"
+        "sunset_coral",
+        "orange_pink"
     ),
     val accentPreset: String = "default",
     val homeSectionOrder: List<String> = emptyList(),
@@ -431,6 +470,14 @@ data class AppPublicConfig(
     val maintenanceMode: Boolean = false,
     val maintenanceMessageEn: String = "",
     val maintenanceMessageBn: String = "",
+    val minVersionCode: Long = 1L,
+    val latestVersionCode: Long = 1L,
+    val forceUpdate: Boolean = false,
+    val updateMessageEn: String = "",
+    val updateMessageBn: String = "",
+    val updateUrl: String = "",
+    val defaultLanguage: String = "en",
+    val requirePhoneOnRegister: Boolean = false,
     val termsEn: String = "",
     val termsBn: String = "",
     val privacyEn: String = "",
@@ -472,10 +519,29 @@ data class LeaderboardEntry(
 
 @Keep
 @IgnoreExtraProperties
+data class LoginSliderSettings(
+    @DocumentId val id: String = "login_slider_settings",
+    val enabled: Boolean = true,
+    val showOnLogin: Boolean = true,
+    val showOnRegister: Boolean = true,
+    val autoPlay: Boolean = true,
+    val intervalSeconds: Int = 5,
+    val transitionEffect: String = "slide",
+    val swipeEnabled: Boolean = true,
+    val showIndicators: Boolean = true,
+    val infiniteLoop: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class WalletConfig(
     @DocumentId val id: String = "wallet_settings",
     val walletEnabled: Boolean = true,
     val autoVerifyEnabled: Boolean = true,
+    val manualPaymentEnabled: Boolean = true,
+    val autoPaymentEnabled: Boolean = true,
+    val depositMode: String = "auto",
     val minDeposit: Double = 20.0,
     val maxDeposit: Double = 50000.0,
     val defaultDepositAmount: Double = 50.0,
@@ -487,6 +553,12 @@ data class WalletConfig(
         "nagad" to "01712-345678",
         "rocket" to "01912-3456789",
         "upay" to "01612-345678"
+    ),
+    val methodEnabled: Map<String, Boolean> = mapOf(
+        "bkash" to true,
+        "nagad" to true,
+        "rocket" to true,
+        "upay" to true
     ),
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -512,15 +584,21 @@ data class WalletAccount(
 data class WalletTransaction(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val receiptId: String = "",
     val type: String = "deposit",
     val direction: String = "credit",
     val amount: Double = 0.0,
     val provider: String = "",
     val trxId: String = "",
+    val senderNumber: String = "",
+    val merchantNumber: String = "",
+    val modeAtSubmission: String = "",
+    val verificationSource: String = "",
     val titleEn: String = "",
     val titleBn: String = "",
     val status: String = "completed",
     val refId: String = "",
+    val adminNote: String = "",
     val balanceAfter: Double = 0.0,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
@@ -529,6 +607,7 @@ data class WalletTransaction(
 @IgnoreExtraProperties
 data class DepositRequest(
     @DocumentId val id: String = "",
+    val receiptId: String = "",
     val userId: String = "",
     val userEmail: String = "",
     val provider: String = "bkash",
@@ -536,6 +615,8 @@ data class DepositRequest(
     val trxId: String = "",
     val senderNumber: String = "",
     val merchantNumber: String = "",
+    val modeAtSubmission: String = "auto",
+    val verificationSource: String = "",
     val status: String = "pending",
     val autoVerified: Boolean = false,
     val verifiedBy: String = "",
@@ -597,9 +678,20 @@ data class IntegrationStatusItem(
     @DocumentId val id: String = "",
     val provider: String = "",
     val status: String = "not_configured",
+    val restStatus: String = "",
+    val liveWebSocketStatus: String = "",
     val maskedKeyHint: String = "",
     val modelName: String = "",
+    val restModel: String = "",
+    val liveModel: String = "",
     val schedule: String = "daily",
+    val latencyMs: Long = 0L,
+    val restLatencyMs: Long = 0L,
+    val liveHandshakeMs: Long = 0L,
+    val liveTextLatencyMs: Long = 0L,
+    val lastCloseCode: Long = 0L,
+    val lastErrorCategory: String = "",
+    val checkedAtMs: Long = 0L,
     val lastMessage: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -628,7 +720,8 @@ data class AdminGeneratedQuizResult(
     val title: String = "",
     val status: String = "published",
     val questionCount: Int = 0,
-    val solvedQuestions: List<AdminSolvedQuestionItem> = emptyList()
+    val solvedQuestions: List<AdminSolvedQuestionItem> = emptyList(),
+    val transport: String = "WebSocket"
 )
 
 @Keep
@@ -636,7 +729,8 @@ data class AdminSolvedSingleQuestion(
     val correctOption: String = "",
     val answerText: String = "",
     val explanationEn: String = "",
-    val explanationBn: String = ""
+    val explanationBn: String = "",
+    val transport: String = "WebSocket"
 )
 
 @Keep
@@ -687,5 +781,255 @@ data class PushNotificationConfig(
     val pushEnabled: Boolean = true,
     val autoDispatchScheduled: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AdminQuestionItem(
+    @DocumentId val id: String = "",
+    val subjectId: String = "",
+    val bankId: String = "",
+    val topic: String = "",
+    val questionTextEn: String = "",
+    val questionTextBn: String = "",
+    val optionAEn: String = "",
+    val optionBEn: String = "",
+    val optionCEn: String = "",
+    val optionDEn: String = "",
+    val optionABn: String = "",
+    val optionBBn: String = "",
+    val optionCBn: String = "",
+    val optionDBn: String = "",
+    val explanationEn: String = "",
+    val explanationBn: String = "",
+    val correctOption: String = "A",
+    val difficulty: String = "medium",
+    val marks: Double = 1.0,
+    val negativeMarks: Double = 0.0,
+    val qualityFlag: String = "",
+    val reviewComment: String = "",
+    val sourceLabel: String = "",
+    val status: String = "draft",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AdminAuditLogItem(
+    @DocumentId val id: String = "",
+    val action: String = "",
+    val actorUid: String = "",
+    val actorEmail: String = "",
+    val targetType: String = "",
+    val targetId: String = "",
+    val details: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BrandingConfig(
+    @DocumentId val id: String = "branding",
+    val appDisplayName: String = "Online Quiz System",
+    val brandName: String = "Online Quiz",
+    val logoUrl: String = "",
+    val ownerName: String = "",
+    val organizationName: String = "Online Quiz Academy",
+    val address: String = "",
+    val contactPhone: String = "",
+    val contactEmail: String = "",
+    val websiteUrl: String = "",
+    val supportUrl: String = "",
+    val termsUrl: String = "",
+    val privacyUrl: String = "",
+    val reportHeader: String = "Official Examination Performance Report",
+    val reportFooter: String = "Verified by Online Quiz System",
+    val defaultLanguage: String = "en",
+    val versionCode: Long = 1L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FeatureFlagsConfig(
+    @DocumentId val id: String = "feature_flags",
+    val maintenanceMode: Boolean = false,
+    val maintenanceMessageEn: String = "",
+    val maintenanceMessageBn: String = "",
+    val slidersEnabled: Boolean = true,
+    val aiEnabled: Boolean = true,
+    val leaderboardEnabled: Boolean = true,
+    val rewardsEnabled: Boolean = true,
+    val walletEnabled: Boolean = true,
+    val savedQuestionsEnabled: Boolean = true,
+    val achievementsEnabled: Boolean = true,
+    val manualPaymentEnabled: Boolean = true,
+    val autoPaymentEnabled: Boolean = true,
+    val screenProtectionDefault: Boolean = true,
+    val watermarkDefault: Boolean = true,
+    val reportDownloadDefault: Boolean = true,
+    val requirePhoneOnRegister: Boolean = false,
+    val defaultLanguage: String = "en",
+    val minVersionCode: Long = 1L,
+    val latestVersionCode: Long = 1L,
+    val forceUpdate: Boolean = false,
+    val updateMessageEn: String = "",
+    val updateMessageBn: String = "",
+    val updateUrl: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SavedQuestionItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val questionId: String = "",
+    val resultId: String = "",
+    val sheetId: String = "",
+    val sheetCode: String = "",
+    val sheetTitleEn: String = "",
+    val sheetTitleBn: String = "",
+    val questionTextEn: String = "",
+    val questionTextBn: String = "",
+    val selectedOption: String? = null,
+    val correctOption: String = "",
+    val explanationEn: String = "",
+    val explanationBn: String = "",
+    @ServerTimestamp val savedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class QuizAssignmentRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val sheetId: String = "",
+    val sheetCode: String = "",
+    val sessionId: String = "",
+    val generatedSheetNumber: String = "",
+    val attemptNumber: Long = 1L,
+    val questionCount: Long = 0L,
+    val generationMode: String = "common",
+    val idempotencyKey: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AiSettingsConfig(
+    @DocumentId val id: String = "ai_settings",
+    val aiEnabled: Boolean = true,
+    val defaultModel: String = "gemini-2.5-flash",
+    val liveModel: String = "gemini-2.0-flash-live-001",
+    val customPromptPrefix: String = "",
+    val defaultDifficulty: String = "medium",
+    val defaultLanguage: String = "bilingual",
+    val defaultMarks: Double = 1.0,
+    val requireExplanations: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class QuestionGenConfig(
+    val questionCount: Int = 10,
+    val perQuestionTimerEnabled: Boolean = true,
+    val perQuestionSeconds: Int = 30,
+    val totalDurationCustomSeconds: Int? = null,
+    val autoAdvanceOnQuestionTimeout: Boolean = true,
+    val markTimeoutUnansweredAsSkipped: Boolean = true,
+    val allowQuestionBackNav: Boolean = true,
+    val answerPolicy: String = "editable_until_submit",
+    val randomizeQuestionOrder: Boolean = true,
+    val randomizeOptions: Boolean = true,
+    val difficulty: String = "medium",
+    val language: String = "bilingual",
+    val marksPerQuestion: Double = 1.0,
+    val negativeMarks: Double = 0.0,
+    val passPercentage: Int = 40,
+    val delayedResultRelease: Boolean = false,
+    val certificateEnabled: Boolean = false,
+    val generationMode: String = "common_bank_randomized"
+) {
+    fun normalized(): QuestionGenConfig {
+        val safeCount = questionCount.coerceIn(1, 10)
+        val safePerQ = perQuestionSeconds.coerceIn(5, 300)
+        val safePolicy = if (answerPolicy == "lock_on_first_select") "lock_on_first_select" else "editable_until_submit"
+        val safeDiff = difficulty.takeIf { it in setOf("easy", "medium", "hard", "mixed") } ?: "medium"
+        val safeLang = language.takeIf { it in setOf("en", "bn", "bilingual") } ?: "bilingual"
+        val safeGenMode = if (generationMode in setOf("personalized_bank", "personalized")) {
+            "personalized_bank"
+        } else {
+            "common_bank_randomized"
+        }
+        val safeCustomTotal = totalDurationCustomSeconds?.coerceIn(5, 14400)
+        return copy(
+            questionCount = safeCount,
+            perQuestionSeconds = safePerQ,
+            totalDurationCustomSeconds = safeCustomTotal,
+            answerPolicy = safePolicy,
+            difficulty = safeDiff,
+            language = safeLang,
+            marksPerQuestion = marksPerQuestion.coerceAtLeast(0.5),
+            negativeMarks = negativeMarks.coerceAtLeast(0.0),
+            passPercentage = passPercentage.coerceIn(1, 100),
+            generationMode = safeGenMode
+        )
+    }
+
+    fun effectivePerQuestionSeconds(): Long =
+        if (perQuestionTimerEnabled) perQuestionSeconds.coerceIn(5, 300).toLong() else 0L
+
+    fun calculatedTotalSeconds(): Long {
+        val count = questionCount.coerceIn(1, 10).toLong()
+        return if (perQuestionTimerEnabled) {
+            count * perQuestionSeconds.coerceIn(5, 300).toLong()
+        } else {
+            count * 60L
+        }
+    }
+
+    fun effectiveTotalExamSeconds(): Long =
+        totalDurationCustomSeconds?.coerceIn(5, 14400)?.toLong() ?: calculatedTotalSeconds()
+
+    companion object {
+        val TIME_PRESETS_SECONDS: List<Int> = listOf(10, 15, 20, 30, 45, 60, 90, 120)
+    }
+}
+
+@Keep
+data class AchievementBadge(
+    val id: String,
+    val titleEn: String,
+    val titleBn: String,
+    val descriptionEn: String,
+    val descriptionBn: String,
+    val unlocked: Boolean,
+    val progressLabel: String
+)
+
+@Keep
+data class CsvImportQuestionRow(
+    val questionTextEn: String,
+    val questionTextBn: String = "",
+    val optionAEn: String,
+    val optionBEn: String,
+    val optionCEn: String,
+    val optionDEn: String,
+    val correctOption: String,
+    val explanationEn: String = "",
+    val difficulty: String = "medium",
+    val topic: String = ""
+)
+
+@Keep
+data class DiagnosticCheckItem(
+    val id: String,
+    val titleEn: String,
+    val titleBn: String,
+    val status: String,
+    val detail: String
 )
 

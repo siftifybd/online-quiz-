@@ -69,6 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.common.EmptyStateView
 import com.example.core.common.ErrorStateCard
@@ -89,7 +91,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun ActivityScreen(
     activityState: UiState<List<ActivityItem>>,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
@@ -142,7 +145,7 @@ fun ActivityScreen(
 
             when (activityState) {
                 is UiState.Loading -> item { SkeletonCard(heightDp = 96) }
-                is UiState.Error -> item { ErrorStateCard(activityState.message, onRetry = onBack) }
+                is UiState.Error -> item { ErrorStateCard(activityState.message, onRetry = onRetry) }
                 is UiState.Success -> {
                     val items = activityState.data.filter { item ->
                         val matchesQuery = query.isBlank() ||
@@ -197,7 +200,7 @@ fun NotificationsScreen(
     onMarkAllRead: (List<String>) -> Unit,
     onArchiveNotification: (String) -> Unit = {},
     onPushPermissionGranted: () -> Unit = {},
-    onSendTestPush: () -> Unit = {}
+    onRetry: () -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
@@ -212,12 +215,14 @@ fun NotificationsScreen(
         OnlineQuizMessagingService.refreshCachedTokenState(context)
     }
 
-    val osEnabled = remember(context) {
-        try {
-            NotificationManagerCompat.from(context).areNotificationsEnabled()
-        } catch (_: Exception) {
-            true
-        }
+    var osEnabled by remember {
+        mutableStateOf(
+            try {
+                NotificationManagerCompat.from(context).areNotificationsEnabled()
+            } catch (_: Exception) {
+                true
+            }
+        )
     }
 
     var pushGranted by remember {
@@ -225,6 +230,22 @@ fun NotificationsScreen(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         )
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val nowOsEnabled = try {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        } catch (_: Exception) {
+            true
+        }
+        val nowGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if ((!pushGranted || !osEnabled) && nowGranted && nowOsEnabled) {
+            onPushPermissionGranted()
+        }
+        osEnabled = nowOsEnabled
+        pushGranted = nowGranted
+        OnlineQuizMessagingService.refreshCachedTokenState(context)
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -333,13 +354,6 @@ fun NotificationsScreen(
                             ) {
                                 Text(s.enablePushBtn)
                             }
-                        } else {
-                            Button(
-                                onClick = onSendTestPush,
-                                modifier = Modifier.testTag("test_local_push_btn")
-                            ) {
-                                Text(s.testPushBtn)
-                            }
                         }
                         OutlinedButton(
                             onClick = {
@@ -397,7 +411,7 @@ fun NotificationsScreen(
 
         when (notificationsState) {
             is UiState.Loading -> item { SkeletonCard(heightDp = 96) }
-            is UiState.Error -> item { ErrorStateCard(notificationsState.message, onRetry = {}) }
+            is UiState.Error -> item { ErrorStateCard(notificationsState.message, onRetry = onRetry) }
             is UiState.Success -> {
                 val filtered = list.filter { selectedCategory == "all" || it.category == selectedCategory }
                 if (filtered.isEmpty()) {

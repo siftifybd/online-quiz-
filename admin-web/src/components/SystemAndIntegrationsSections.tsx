@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { doc, serverTimestamp, setDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "../firebase";
@@ -27,6 +27,7 @@ const ALL_THEMES = [
   { id: "emerald_focus", label: "Emerald Focus" },
   { id: "light_academic", label: "Light Academic" },
   { id: "sunset_coral", label: "Sunset Coral" },
+  { id: "orange_pink", label: "Orange-Pink Modern" },
 ];
 
 export function IntegrationsSection({ p }: { p: AdminSharedProps }) {
@@ -37,6 +38,12 @@ export function IntegrationsSection({ p }: { p: AdminSharedProps }) {
   const [geminiModel, setGeminiModel] = useState(geminiStatus.modelName || "gemini-2.5-flash");
   const [imagebbKey, setImagebbKey] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (geminiStatus.modelName) {
+      setGeminiModel(String(geminiStatus.modelName));
+    }
+  }, [geminiStatus.modelName]);
 
   async function testGemini() {
     setBusy(true);
@@ -87,10 +94,21 @@ export function IntegrationsSection({ p }: { p: AdminSharedProps }) {
       <div className="card">
         <div className="row-actions" style={{ justifyContent: "space-between" }}>
           <h3>Gemini API (Server-Side Question Drafts)</h3>
-          <span className={`pill ${geminiStatus.status === "connected" ? "ok" : "warn"}`}>
-            {geminiStatus.status || "not_configured"}
+          <span className={`pill ${geminiStatus.status === "connected" ? "ok" : geminiStatus.status === "error" ? "bad" : "warn"}`}>
+            {geminiStatus.status === "connected"
+              ? "Connected"
+              : geminiStatus.status === "error"
+              ? "Disconnected / Error"
+              : "Not Configured"}
           </span>
         </div>
+        {(geminiStatus.latencyMs > 0 || geminiStatus.lastMessage) && (
+          <div className="metric-label" style={{ marginBottom: 8 }}>
+            {geminiStatus.latencyMs > 0 && <span>Latency: <strong>{geminiStatus.latencyMs} ms</strong> • </span>}
+            {geminiStatus.checkedAtMs > 0 && <span>Checked: {new Date(Number(geminiStatus.checkedAtMs)).toLocaleTimeString()} • </span>}
+            <span>{geminiStatus.lastMessage || ""}</span>
+          </div>
+        )}
         <p className="metric-label">
           Raw keys are never stored in Firestore or shipped to mobile APKs. Production deployments read{" "}
           <code>GEMINI_API_KEY</code> from Firebase Secret Manager.
@@ -104,18 +122,18 @@ export function IntegrationsSection({ p }: { p: AdminSharedProps }) {
             </select>
           </div>
           <div>
-            <label className="field-label">Masked Server Key / Test Override</label>
+            <label className="field-label">Masked Server Key / Save & Test Key</label>
             <input
               className="input mono"
               type="password"
-              placeholder={geminiStatus.maskedKeyHint || "Configure via Firebase Secrets"}
+              placeholder={geminiStatus.maskedKeyHint || "Enter Gemini API key to save & test"}
               value={geminiKey}
               onChange={(e) => setGeminiKey(e.target.value)}
             />
           </div>
         </div>
         <div className="row-actions" style={{ flexWrap: "wrap" }}>
-          <button className="btn btn-primary" disabled={busy} onClick={testGemini}>Test Connection</button>
+          <button className="btn btn-primary" disabled={busy} onClick={testGemini}>Save & Test Signal</button>
           <button
             className="btn btn-danger"
             disabled={busy || p.actorRole !== "super_admin"}
@@ -132,26 +150,37 @@ export function IntegrationsSection({ p }: { p: AdminSharedProps }) {
       <div className="card">
         <div className="row-actions" style={{ justifyContent: "space-between" }}>
           <h3>ImageBB API (Banner & Support Upload)</h3>
-          <span className={`pill ${imagebbStatus.status === "connected" ? "ok" : "warn"}`}>
-            {imagebbStatus.status || "not_configured"}
+          <span className={`pill ${imagebbStatus.status === "connected" ? "ok" : imagebbStatus.status === "error" ? "bad" : "warn"}`}>
+            {imagebbStatus.status === "connected"
+              ? "Connected"
+              : imagebbStatus.status === "error"
+              ? "Disconnected / Error"
+              : "Not Configured"}
           </span>
         </div>
+        {(imagebbStatus.latencyMs > 0 || imagebbStatus.lastMessage) && (
+          <div className="metric-label" style={{ marginBottom: 8 }}>
+            {imagebbStatus.latencyMs > 0 && <span>Latency: <strong>{imagebbStatus.latencyMs} ms</strong> • </span>}
+            {imagebbStatus.checkedAtMs > 0 && <span>Checked: {new Date(Number(imagebbStatus.checkedAtMs)).toLocaleTimeString()} • </span>}
+            <span>{imagebbStatus.lastMessage || ""}</span>
+          </div>
+        )}
         <p className="metric-label">
           Uploads are proxied through Cloud Functions (<code>uploadPublicBannerImage</code>) using{" "}
           <code>IMAGEBB_API_KEY</code>.
         </p>
         <div style={{ marginBottom: 10 }}>
-          <label className="field-label">Masked Server Key / Test Override</label>
+          <label className="field-label">Masked Server Key / Save & Test Key</label>
           <input
             className="input mono"
             type="password"
-            placeholder={imagebbStatus.maskedKeyHint || "Configure via Firebase Secrets"}
+            placeholder={imagebbStatus.maskedKeyHint || "Enter ImageBB API key to save & test"}
             value={imagebbKey}
             onChange={(e) => setImagebbKey(e.target.value)}
           />
         </div>
         <div className="row-actions" style={{ flexWrap: "wrap" }}>
-          <button className="btn btn-primary" disabled={busy} onClick={testImageBB}>Test Connection</button>
+          <button className="btn btn-primary" disabled={busy} onClick={testImageBB}>Save & Test Signal</button>
           <button
             className="btn btn-danger"
             disabled={busy || p.actorRole !== "super_admin"}
@@ -166,16 +195,15 @@ export function IntegrationsSection({ p }: { p: AdminSharedProps }) {
       </div>
 
       <div className="card">
-        <h3>Payment Gateways (৳ Paid Educational Packs Only)</h3>
-        <span className="pill warn">Not Configured / Approval Required</span>
+        <h3>Wallet & External Payment Methods (৳)</h3>
+        <span className="pill ok">Wallet Auto / Manual Active</span>
         <p className="metric-label" style={{ marginTop: 8 }}>
-          External Taka (৳) payment providers require verified merchant onboarding and webhook signing before activation. Currently supported unlock methods: Admin Pack Grants, Study Pack Coupons, and Non-Cash Learning Points Benefits.
+          Students add funds and withdraw via verified bKash, Nagad, Rocket, and Upay flows configured in <strong>Wallet & Auto-Pay</strong>. External tokenized APIs (SSLCommerz / Play Billing) are optional add-ons requiring merchant secrets in Cloud Functions.
         </p>
         <ul className="metric-label">
-          <li><strong>bKash Tokenized Checkout:</strong> Requires merchant app_key, app_secret & sandbox/live approval.</li>
-          <li><strong>Nagad Merchant API:</strong> Requires RSA keys & Nagad merchant KYC clearance.</li>
-          <li><strong>SSLCommerz:</strong> Requires Store ID & Store Password + IPN webhook verification.</li>
-          <li><strong>Google Play Billing:</strong> Requires Play Console merchant setup & server RTDN receipt verification.</li>
+          <li><strong>bKash / Nagad / Rocket / Upay Wallet:</strong> Controlled live via Deposit Mode (Auto TrxID match or Manual Admin review) and per-method switches.</li>
+          <li><strong>Coupons & Learning Points:</strong> Always available for paid study pack access alongside Wallet balance.</li>
+          <li><strong>SSLCommerz / Play Billing:</strong> Optional merchant checkout extensions via Firebase Secret Manager.</li>
         </ul>
       </div>
 
@@ -267,6 +295,12 @@ export function HomeLayoutBuilderSection({ p }: { p: AdminSharedProps }) {
     : ALL_HOME_SECTIONS.map((s) => s.id);
   const [order, setOrder] = useState<string[]>(initialOrder);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (Array.isArray(p.publicConfig.homeSectionOrder) && p.publicConfig.homeSectionOrder.length) {
+      setOrder(p.publicConfig.homeSectionOrder);
+    }
+  }, [p.publicConfig.homeSectionOrder]);
 
   function toggleSection(id: string) {
     setOrder((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -389,6 +423,15 @@ export function ThemeBuilderSection({ p }: { p: AdminSharedProps }) {
   const [accentPreset, setAccentPreset] = useState(p.publicConfig.accentPreset || "default");
   const [sliderEnabled, setSliderEnabled] = useState(p.publicConfig.sliderEnabled !== false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setDefaultTheme(p.publicConfig.defaultTheme || "midnight_navy");
+    if (Array.isArray(p.publicConfig.enabledThemes) && p.publicConfig.enabledThemes.length) {
+      setEnabledThemes(p.publicConfig.enabledThemes);
+    }
+    setAccentPreset(p.publicConfig.accentPreset || "default");
+    setSliderEnabled(p.publicConfig.sliderEnabled !== false);
+  }, [p.publicConfig]);
 
   function toggleTheme(id: string) {
     setEnabledThemes((prev) =>
@@ -513,6 +556,13 @@ export function NavigationBuilderSection({ p }: { p: AdminSharedProps }) {
   const [rewardsEnabled, setRewardsEnabled] = useState(p.publicConfig.rewardsEnabled === true);
   const [learningPointsEnabled, setLearningPointsEnabled] = useState(p.publicConfig.learningPointsEnabled === true);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setShowWalletShortcut(p.publicConfig.showWalletShortcut === true || p.publicConfig.rewardsEnabled === true);
+    setShowLeaderboardShortcut(p.publicConfig.showLeaderboardShortcut !== false);
+    setRewardsEnabled(p.publicConfig.rewardsEnabled === true);
+    setLearningPointsEnabled(p.publicConfig.learningPointsEnabled === true);
+  }, [p.publicConfig]);
 
   async function saveNav() {
     setBusy(true);
@@ -677,7 +727,7 @@ export function SecurityCenterSection() {
         <li><span className="pill ok">Active</span> Google Sign-In via Android Jetpack Credential Manager enforced.</li>
         <li><span className="pill ok">Active</span> Role escalation guarded by verified email bootstrap + <code>roles/&#123;uid&#125;</code> + custom claims.</li>
         <li><span className="pill ok">Active</span> Firebase App Check initialized in Android & API secrets strictly server-side.</li>
-        <li><span className="pill ok">Active</span> Strict Non-Wagering Policy: Zero real-money deposits, withdrawals, or quiz stakes.</li>
+        <li><span className="pill ok">Active</span> Atomic Wallet transactions, PIN-protected withdrawals, and duplicate TrxID prevention enforced server-side.</li>
       </ul>
     </div>
   );
@@ -710,6 +760,12 @@ export function MaintenanceSection({ p }: { p: AdminSharedProps }) {
   const [maintenanceMode, setMaintenanceMode] = useState(p.publicConfig.maintenanceMode === true);
   const [msgEn, setMsgEn] = useState(p.publicConfig.maintenanceMessageEn || "Scheduled academic maintenance in progress.");
   const [msgBn, setMsgBn] = useState(p.publicConfig.maintenanceMessageBn || "নির্ধারিত রক্ষণাবেক্ষণ কাজ চলছে।");
+
+  useEffect(() => {
+    setMaintenanceMode(p.publicConfig.maintenanceMode === true);
+    setMsgEn(p.publicConfig.maintenanceMessageEn || "Scheduled academic maintenance in progress.");
+    setMsgBn(p.publicConfig.maintenanceMessageBn || "নির্ধারিত রক্ষণাবেক্ষণ কাজ চলছে।");
+  }, [p.publicConfig]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -763,6 +819,141 @@ export function LegalPagesSection({ p }: { p: AdminSharedProps }) {
         <textarea className="textarea" value={faqEn} onChange={(e) => setFaqEn(e.target.value)} />
         <button className="btn btn-primary" style={{ marginTop: 10 }} type="submit">Save Pages</button>
       </form>
+    </div>
+  );
+}
+
+export function BrandingAndFlagsSection({ p }: { p: AdminSharedProps }) {
+  const b = p.brandingConfig || {};
+  const f = p.featureFlagsConfig || {};
+
+  const [brandName, setBrandName] = useState(b.brandName || "Online Quiz");
+  const [organizationName, setOrganizationName] = useState(b.organizationName || "Online Quiz Academy");
+  const [ownerName, setOwnerName] = useState(b.ownerName || "");
+  const [contactEmail, setContactEmail] = useState(b.contactEmail || "");
+  const [contactPhone, setContactPhone] = useState(b.contactPhone || "");
+  const [websiteUrl, setWebsiteUrl] = useState(b.websiteUrl || "");
+  const [reportHeader, setReportHeader] = useState(b.reportHeader || "Official Examination Performance Report");
+  const [reportFooter, setReportFooter] = useState(b.reportFooter || "Verified by Online Quiz System");
+
+  const [requirePhoneOnRegister, setRequirePhoneOnRegister] = useState(f.requirePhoneOnRegister === true);
+  const [manualPaymentEnabled, setManualPaymentEnabled] = useState(f.manualPaymentEnabled !== false);
+  const [autoPaymentEnabled, setAutoPaymentEnabled] = useState(f.autoPaymentEnabled !== false);
+  const [savedQuestionsEnabled, setSavedQuestionsEnabled] = useState(f.savedQuestionsEnabled !== false);
+  const [achievementsEnabled, setAchievementsEnabled] = useState(f.achievementsEnabled !== false);
+  const [minVersionCode, setMinVersionCode] = useState(Number(f.minVersionCode ?? 1));
+  const [latestVersionCode, setLatestVersionCode] = useState(Number(f.latestVersionCode ?? 1));
+  const [forceUpdate, setForceUpdate] = useState(f.forceUpdate === true);
+  const [updateUrl, setUpdateUrl] = useState(f.updateUrl || "");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const nb = p.brandingConfig || {};
+    setBrandName(nb.brandName || "Online Quiz");
+    setOrganizationName(nb.organizationName || "Online Quiz Academy");
+    setOwnerName(nb.ownerName || "");
+    setContactEmail(nb.contactEmail || "");
+    setContactPhone(nb.contactPhone || "");
+    setWebsiteUrl(nb.websiteUrl || "");
+    setReportHeader(nb.reportHeader || "Official Examination Performance Report");
+    setReportFooter(nb.reportFooter || "Verified by Online Quiz System");
+  }, [p.brandingConfig]);
+
+  useEffect(() => {
+    const nf = p.featureFlagsConfig || {};
+    setRequirePhoneOnRegister(nf.requirePhoneOnRegister === true);
+    setManualPaymentEnabled(nf.manualPaymentEnabled !== false);
+    setAutoPaymentEnabled(nf.autoPaymentEnabled !== false);
+    setSavedQuestionsEnabled(nf.savedQuestionsEnabled !== false);
+    setAchievementsEnabled(nf.achievementsEnabled !== false);
+    setMinVersionCode(Number(nf.minVersionCode ?? 1));
+    setLatestVersionCode(Number(nf.latestVersionCode ?? 1));
+    setForceUpdate(nf.forceUpdate === true);
+    setUpdateUrl(nf.updateUrl || "");
+  }, [p.featureFlagsConfig]);
+
+  async function saveBranding(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const fn = httpsCallable(functions, "saveBrandingConfig");
+      await fn({
+        ...b,
+        brandName: brandName.trim(),
+        organizationName: organizationName.trim(),
+        ownerName: ownerName.trim(),
+        contactEmail: contactEmail.trim(),
+        contactPhone: contactPhone.trim(),
+        websiteUrl: websiteUrl.trim(),
+        reportHeader: reportHeader.trim(),
+        reportFooter: reportFooter.trim(),
+      });
+      p.notify("Branding & Contact saved");
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Failed to save branding");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveFlags(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const fn = httpsCallable(functions, "saveFeatureFlagsConfig");
+      await fn({
+        ...f,
+        requirePhoneOnRegister,
+        manualPaymentEnabled,
+        autoPaymentEnabled,
+        savedQuestionsEnabled,
+        achievementsEnabled,
+        minVersionCode: Number(minVersionCode) || 1,
+        latestVersionCode: Number(latestVersionCode) || 1,
+        forceUpdate,
+        updateUrl: updateUrl.trim(),
+      });
+      p.notify("Feature flags & version policy saved");
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Failed to save feature flags");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="grid-2">
+      <div className="card">
+        <h3>Branding & Contact Identity (app_config/branding)</h3>
+        <form onSubmit={saveBranding} className="form-grid">
+          <input className="input" placeholder="Brand Name" value={brandName} onChange={(e) => setBrandName(e.target.value)} />
+          <input className="input" placeholder="Organization Name" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} />
+          <input className="input" placeholder="Owner / Instructor" value={ownerName} onChange={(e) => setOwnerName(e.target.value)} />
+          <input className="input" placeholder="Contact Email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} />
+          <input className="input" placeholder="Contact Phone" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} />
+          <input className="input" placeholder="Website URL" value={websiteUrl} onChange={(e) => setWebsiteUrl(e.target.value)} />
+          <input className="input" placeholder="Report Header" value={reportHeader} onChange={(e) => setReportHeader(e.target.value)} />
+          <input className="input" placeholder="Report Footer" value={reportFooter} onChange={(e) => setReportFooter(e.target.value)} />
+          <button className="btn btn-primary" disabled={busy} type="submit">Save Branding</button>
+        </form>
+      </div>
+      <div className="card">
+        <h3>Feature Flags & Version Gate (app_config/feature_flags)</h3>
+        <form onSubmit={saveFlags} className="form-grid">
+          <label><input type="checkbox" checked={requirePhoneOnRegister} onChange={(e) => setRequirePhoneOnRegister(e.target.checked)} /> Require Phone on Register</label>
+          <label><input type="checkbox" checked={manualPaymentEnabled} onChange={(e) => setManualPaymentEnabled(e.target.checked)} /> Enable Manual Payments</label>
+          <label><input type="checkbox" checked={autoPaymentEnabled} onChange={(e) => setAutoPaymentEnabled(e.target.checked)} /> Enable Auto Payments</label>
+          <label><input type="checkbox" checked={savedQuestionsEnabled} onChange={(e) => setSavedQuestionsEnabled(e.target.checked)} /> Enable Saved Questions</label>
+          <label><input type="checkbox" checked={achievementsEnabled} onChange={(e) => setAchievementsEnabled(e.target.checked)} /> Enable Achievements</label>
+          <label><input type="checkbox" checked={forceUpdate} onChange={(e) => setForceUpdate(e.target.checked)} /> Force Update Below Min Version</label>
+          <input className="input" type="number" placeholder="Min Version Code" value={minVersionCode} onChange={(e) => setMinVersionCode(Number(e.target.value))} />
+          <input className="input" type="number" placeholder="Latest Version Code" value={latestVersionCode} onChange={(e) => setLatestVersionCode(Number(e.target.value))} />
+          <input className="input" placeholder="Update URL" value={updateUrl} onChange={(e) => setUpdateUrl(e.target.value)} />
+          <button className="btn btn-primary" disabled={busy} type="submit">Save Feature Flags</button>
+        </form>
+      </div>
     </div>
   );
 }

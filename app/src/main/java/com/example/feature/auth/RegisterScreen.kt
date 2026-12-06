@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,11 +73,13 @@ import com.example.core.localization.AppLanguage
 import com.example.core.localization.strings
 import com.example.core.theme.AcademicDisplayFont
 import com.example.data.model.BannerItem
+import com.example.data.model.LoginSliderSettings
 
 @Composable
 fun RegisterScreen(
     uiState: AuthUiState,
     authBanners: List<BannerItem> = emptyList(),
+    loginSliderSettings: LoginSliderSettings = LoginSliderSettings(),
     onBack: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onNameChanged: (String) -> Unit,
@@ -91,7 +94,8 @@ fun RegisterScreen(
     onGoogleClick: () -> Unit,
     onFacebookClick: () -> Unit,
     onGithubClick: () -> Unit = {},
-    onNavigateToLogin: () -> Unit
+    onNavigateToLogin: () -> Unit,
+    requirePhone: Boolean = false
 ) {
     val s = strings()
     val focusManager = LocalFocusManager.current
@@ -99,6 +103,12 @@ fun RegisterScreen(
     val scrollState = rememberScrollState()
     var legalDialogTitle by remember { mutableStateOf<String?>(null) }
     var legalDialogBody by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uiState.bannerError) {
+        if (!uiState.bannerError.isNullOrBlank()) {
+            scrollState.animateScrollTo(0)
+        }
+    }
 
     BackHandler {
         dismissFocusAndTextToolbar(focusManager, textToolbar)
@@ -185,14 +195,17 @@ fun RegisterScreen(
                     )
                 }
 
-                Spacer(Modifier.height(if (isCompactHeight) 6.dp else 8.dp))
+                if (loginSliderSettings.enabled && loginSliderSettings.showOnRegister) {
+                    Spacer(Modifier.height(if (isCompactHeight) 6.dp else 8.dp))
 
-                AuthHeroSlider(
-                    banners = authBanners,
-                    compact = isCompactHeight,
-                    isRegister = true,
-                    modifier = Modifier.testTag("auth_hero_slider")
-                )
+                    AuthHeroSlider(
+                        banners = authBanners,
+                        compact = isCompactHeight,
+                        isRegister = true,
+                        sliderSettings = loginSliderSettings,
+                        modifier = Modifier.testTag("auth_hero_slider")
+                    )
+                }
             }
 
             // INDEPENDENTLY SCROLLABLE PREMIUM FORM SHEET
@@ -297,7 +310,7 @@ fun RegisterScreen(
                 AuthPillTextField(
                     value = uiState.regPhone,
                     onValueChange = onPhoneChanged,
-                    placeholder = s.phoneOptionalHint,
+                    placeholder = if (requirePhone) "${s.phoneOptionalHint.substringBefore("(").trim()} *" else s.phoneOptionalHint,
                     leadingIcon = Icons.Rounded.Phone,
                     errorText = AuthViewModel.validationErrorMessage(uiState.regPhoneError, s),
                     enabled = !uiState.isSubmitting,

@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,11 +64,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -80,6 +85,7 @@ import com.example.core.common.UiState
 import com.example.core.localization.LocalAppLanguage
 import com.example.core.localization.bilingualText
 import com.example.core.localization.formatNumberForLanguage
+import com.example.core.localization.localizedOptionLabel
 import com.example.core.localization.strings
 import com.example.core.theme.AcademicMonoFont
 import com.example.core.theme.QuizSemanticColors
@@ -120,7 +126,7 @@ private fun rememberNetworkStatus(context: Context): Boolean {
     return isOnline
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun QuizSessionScreen(
     viewModel: QuizSessionViewModel,
@@ -133,13 +139,34 @@ fun QuizSessionScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val isOnline = rememberNetworkStatus(context)
 
-    // Enforce FLAG_SECURE continuously across lifecycle resume states on exam screen
-    DisposableEffect(lifecycleOwner, context) {
+    val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
+    val responses by viewModel.responses.collectAsStateWithLifecycle()
+    val currentIndex by viewModel.currentIndex.collectAsStateWithLifecycle()
+    val remainingSeconds by viewModel.remainingSeconds.collectAsStateWithLifecycle()
+    val perQuestionRemainingSeconds by viewModel.perQuestionRemainingSeconds.collectAsStateWithLifecycle()
+    val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
+    val savingQuestionId by viewModel.savingQuestionId.collectAsStateWithLifecycle()
+    val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val submittedResult by viewModel.submittedResult.collectAsStateWithLifecycle()
+
+    val activeSession = (sessionState as? UiState.Success)?.data
+    val secureScreenEnabled = activeSession?.secureScreenEnabled ?: true
+
+    // Enforce FLAG_SECURE based on session policy across lifecycle resume states
+    DisposableEffect(lifecycleOwner, context, secureScreenEnabled) {
         val window = (context as? Activity)?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (secureScreenEnabled) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                if (secureScreenEnabled) {
+                    window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -149,18 +176,14 @@ fun QuizSessionScreen(
         }
     }
 
-    val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
-    val responses by viewModel.responses.collectAsStateWithLifecycle()
-    val currentIndex by viewModel.currentIndex.collectAsStateWithLifecycle()
-    val remainingSeconds by viewModel.remainingSeconds.collectAsStateWithLifecycle()
-    val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
-    val savingQuestionId by viewModel.savingQuestionId.collectAsStateWithLifecycle()
-    val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
-    val submittedResult by viewModel.submittedResult.collectAsStateWithLifecycle()
-
     val snackbarHostState = remember { SnackbarHostState() }
     var showSubmitConfirm by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
+    var pendingLockOption by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(currentIndex) {
+        pendingLockOption = null
+    }
 
     LaunchedEffect(feedbackMessage) {
         val msg = feedbackMessage ?: return@LaunchedEffect
@@ -215,7 +238,7 @@ fun QuizSessionScreen(
             val session = (sessionState as? UiState.Success)?.data
             val title = if (session != null) bilingualText(session.titleEn, session.titleBn, lang).first else s.appName
             TopAppBar(
-                title = { Text(title, maxLines = 1) },
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = { showExitConfirm = true }, modifier = Modifier.testTag("exam_close_button")) {
                         Icon(Icons.Rounded.Close, contentDescription = s.cancel)
@@ -273,14 +296,20 @@ fun QuizSessionScreen(
                 val currentResponse = responseMap[question.questionId]
                 val isLockMode = session.answerPolicy == "lock_on_first_select"
                 val isQuestionLocked = isLockMode && currentResponse?.locked == true
+                val allowBackNav = session.allowQuestionBackNav
+                val watermarkLabel = remember(session.id, session.userId, session.generatedSheetNumber, session.sheetCode, session.attemptNumber) {
+                    val uidTail = session.userId.takeLast(6).ifBlank { "USER" }
+                    val sheetRef = session.generatedSheetNumber.ifBlank { session.sheetCode }
+                    "UID:$uidTail • $sheetRef • Att#${session.attemptNumber}"
+                }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                     if (!isOnline) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -303,12 +332,34 @@ fun QuizSessionScreen(
                         }
                     }
 
-                    if (session.pauseOnNetworkLoss) {
-                        StatusBadge(
-                            label = "Pause-on-network-loss policy active",
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
+                    if (session.pauseOnNetworkLoss || !allowBackNav || perQuestionRemainingSeconds != null) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            perQuestionRemainingSeconds?.let { qSec ->
+                                StatusBadge(
+                                    label = "${s.perQuestionTimerLabel}: ${formatNumberForLanguage(qSec, lang)}s",
+                                    containerColor = if (qSec <= 5L) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = if (qSec <= 5L) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            if (!allowBackNav) {
+                                StatusBadge(
+                                    label = s.backwardNavDisabledNotice,
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                            if (session.pauseOnNetworkLoss) {
+                                StatusBadge(
+                                    label = "Pause-on-network-loss",
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
                     }
 
                     LinearProgressIndicator(
@@ -324,6 +375,7 @@ fun QuizSessionScreen(
                         itemsIndexed(questions) { idx, q ->
                             val answered = responseMap.containsKey(q.questionId)
                             val active = idx == safeIndex
+                            val jumpAllowed = allowBackNav || idx >= safeIndex
                             Surface(
                                 shape = CircleShape,
                                 color = when {
@@ -334,7 +386,9 @@ fun QuizSessionScreen(
                                 border = if (active) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .clickable { viewModel.jumpToQuestion(idx, questions.size) }
+                                    .clickable(enabled = jumpAllowed) {
+                                        viewModel.jumpToQuestion(idx, questions.size, allowBackNav = allowBackNav)
+                                    }
                                     .testTag("palette_q_$idx")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -409,28 +463,35 @@ fun QuizSessionScreen(
 
                         options.forEach { (key, label) ->
                             val isSelected = currentResponse?.selectedOption == key
+                            val isPendingLock = isLockMode && !isQuestionLocked && pendingLockOption == key
+                            val isHighlighted = isSelected || isPendingLock
                             val isSavingThis = savingQuestionId == question.questionId
-                            val timeExpired = (remainingSeconds ?: 1L) <= 0L
+                            val timeExpired = (remainingSeconds ?: 1L) <= 0L || (perQuestionRemainingSeconds ?: 1L) <= 0L
+                            val displayKey = localizedOptionLabel(key, lang)
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .minimumInteractiveComponentSize()
                                     .clickable(enabled = !isQuestionLocked && !isSubmitting && savingQuestionId == null && !timeExpired) {
-                                        viewModel.selectOption(
-                                            questionId = question.questionId,
-                                            option = key,
-                                            answerPolicy = session.answerPolicy,
-                                            existingResponse = currentResponse
-                                        )
+                                        if (isLockMode) {
+                                            pendingLockOption = key
+                                        } else {
+                                            viewModel.selectOption(
+                                                questionId = question.questionId,
+                                                option = key,
+                                                answerPolicy = session.answerPolicy,
+                                                existingResponse = currentResponse
+                                            )
+                                        }
                                     }
                                     .testTag("option_${key}_button"),
                                 colors = CardDefaults.cardColors(
-                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    containerColor = if (isHighlighted) MaterialTheme.colorScheme.primaryContainer
                                     else MaterialTheme.colorScheme.surfaceContainer
                                 ),
                                 border = BorderStroke(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    width = if (isHighlighted) 2.dp else 1.dp,
+                                    color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                 )
                             ) {
                                 Row(
@@ -440,14 +501,14 @@ fun QuizSessionScreen(
                                 ) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                        color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                                         modifier = Modifier.size(32.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
-                                                text = key,
+                                                text = displayKey,
                                                 style = MaterialTheme.typography.labelLarge,
-                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                                color = if (isHighlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
@@ -464,6 +525,30 @@ fun QuizSessionScreen(
                                 }
                             }
                         }
+
+                        if (isLockMode && !isQuestionLocked && pendingLockOption != null) {
+                            val chosenKey = pendingLockOption!!
+                            Button(
+                                onClick = {
+                                    pendingLockOption = null
+                                    viewModel.selectOption(
+                                        questionId = question.questionId,
+                                        option = chosenKey,
+                                        answerPolicy = session.answerPolicy,
+                                        existingResponse = currentResponse
+                                    )
+                                },
+                                enabled = !isSubmitting && savingQuestionId == null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("confirm_lock_option_btn")
+                            ) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("${s.confirmLockActionBtn} (${localizedOptionLabel(chosenKey, lang)})")
+                            }
+                        }
                     }
 
                     // Bottom Navigation & Submit
@@ -472,15 +557,15 @@ fun QuizSessionScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { viewModel.jumpToQuestion(safeIndex - 1, questions.size) },
-                            enabled = safeIndex > 0,
+                            onClick = { viewModel.jumpToQuestion(safeIndex - 1, questions.size, allowBackNav = allowBackNav) },
+                            enabled = allowBackNav && safeIndex > 0,
                             modifier = Modifier.weight(1f).testTag("prev_question_button")
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
                         }
                         if (safeIndex < questions.lastIndex) {
                             Button(
-                                onClick = { viewModel.jumpToQuestion(safeIndex + 1, questions.size) },
+                                onClick = { viewModel.jumpToQuestion(safeIndex + 1, questions.size, allowBackNav = allowBackNav) },
                                 modifier = Modifier.weight(2f).testTag("next_question_button")
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
@@ -495,6 +580,32 @@ fun QuizSessionScreen(
                                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                                 } else {
                                     Text(s.submitQuizBtn)
+                                }
+                            }
+                        }
+                    }
+                    }
+
+                    if (session.watermarkEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .alpha(0.08f)
+                                .testTag("exam_dynamic_watermark"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(80.dp)
+                            ) {
+                                repeat(3) {
+                                    Text(
+                                        text = watermarkLabel,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.rotate(-22f)
+                                    )
                                 }
                             }
                         }

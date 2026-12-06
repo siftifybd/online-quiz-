@@ -29,12 +29,24 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+data class InAppPushAlert(
+    val id: String,
+    val title: String,
+    val body: String,
+    val category: String = "announcements",
+    val deepLink: String = "notifications",
+    val timestampMs: Long = System.currentTimeMillis()
+)
 
 class OnlineQuizMessagingService : FirebaseMessagingService() {
 
@@ -55,9 +67,20 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val title = message.notification?.title ?: message.data["title"] ?: getString(R.string.app_name)
-        val body = message.notification?.body ?: message.data["body"] ?: return
-        val msgId = message.messageId ?: message.data["notificationId"] ?: "fcm_${System.currentTimeMillis()}"
+        val title = message.notification?.title
+            ?: message.data["title"]
+            ?: message.data["titleEn"]
+            ?: message.data["titleBn"]
+            ?: getString(R.string.app_name)
+        val body = message.notification?.body
+            ?: message.data["body"]
+            ?: message.data["bodyEn"]
+            ?: message.data["bodyBn"]
+            ?: return
+        val msgId = message.data["notificationId"]
+            ?: message.messageId
+            ?: "fcm_${System.currentTimeMillis()}"
+        val versionMs = message.data["versionMs"] ?: System.currentTimeMillis().toString()
         val category = message.data["category"] ?: "announcements"
         val deepLink = message.data["deepLink"] ?: "notifications"
         showSystemPushNotification(
@@ -67,7 +90,9 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
             body = body,
             category = category,
             deepLink = deepLink,
-            bypassDedup = true
+            bypassDedup = true,
+            dedupKey = "${msgId}_${versionMs}",
+            emitInAppAlert = true
         )
     }
 
@@ -90,6 +115,9 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
         private val _lastPushStatusFlow = MutableStateFlow<String?>(null)
         val lastPushStatusFlow: StateFlow<String?> = _lastPushStatusFlow.asStateFlow()
 
+        private val _inAppPushAlerts = MutableSharedFlow<InAppPushAlert>(extraBufferCapacity = 16)
+        val inAppPushAlerts: SharedFlow<InAppPushAlert> = _inAppPushAlerts.asSharedFlow()
+
         fun refreshCachedTokenState(context: Context): String? {
             val cached = OnlineQuizInstanceIdRegistrar.getCachedToken(context)
             if (!cached.isNullOrBlank()) {
@@ -111,6 +139,28 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
             if (!runtimeGranted) return false
             return runCatching { NotificationManagerCompat.from(context).areNotificationsEnabled() }
                 .getOrDefault(true)
+        }
+
+        fun buildNotificationSettingsIntent(context: Context): Intent {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = android.net.Uri.fromParts("package", context.packageName, null)
+                }
+            }
+        }
+
+        fun computeInstallationDocId(context: Context, userId: String): String {
+            val deviceId = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ANDROID_ID
+            )?.takeIf { it.isNotBlank() } ?: "device"
+            val safeUid = userId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(40)
+            val safeDevice = deviceId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(70)
+            return "${safeUid}_${safeDevice}".take(120)
         }
 
         fun ensurePushChannel(context: Context): String {
@@ -146,24 +196,49 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
             body: String,
             category: String = "announcements",
             deepLink: String? = null,
-            bypassDedup: Boolean = false
+            bypassDedup: Boolean = false,
+            dedupKey: String = notificationId,
+            emitInAppAlert: Boolean = true
         ): Boolean {
             if (title.isBlank() && body.isBlank()) return false
-            if (!isPushPermissionGranted(context)) {
-                _lastPushStatusFlow.value = "POST_NOTIFICATIONS permission not granted"
-                return false
-            }
 
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val existingIds = prefs.getStringSet(KEY_SHOWN_PUSH_IDS, emptySet())?.toMutableSet()
                 ?: mutableSetOf()
-            if (!bypassDedup && notificationId in existingIds) {
+            val resolvedDedupKey = dedupKey.ifBlank { notificationId }
+            if (!bypassDedup && resolvedDedupKey in existingIds) {
+                return false
+            }
+
+            val resolvedLink = deepLink?.takeIf { it.isNotBlank() } ?: "notifications"
+            if (emitInAppAlert) {
+                _inAppPushAlerts.tryEmit(
+                    InAppPushAlert(
+                        id = notificationId,
+                        title = title.ifBlank { context.getString(R.string.app_name) },
+                        body = body,
+                        category = category,
+                        deepLink = resolvedLink
+                    )
+                )
+            }
+
+            if (existingIds.size > 200) {
+                val trimmed = existingIds.toList().takeLast(120).toMutableSet()
+                trimmed.add(resolvedDedupKey)
+                prefs.edit().putStringSet(KEY_SHOWN_PUSH_IDS, trimmed).apply()
+            } else {
+                existingIds.add(resolvedDedupKey)
+                prefs.edit().putStringSet(KEY_SHOWN_PUSH_IDS, existingIds).apply()
+            }
+
+            if (!isPushPermissionGranted(context)) {
+                _lastPushStatusFlow.value = "In-app delivered (OS push permission required)"
                 return false
             }
 
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channelId = ensurePushChannel(context)
-            val resolvedLink = deepLink?.takeIf { it.isNotBlank() } ?: "notifications"
 
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -172,7 +247,7 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
                 putExtra("deepLink", resolvedLink)
                 putExtra("notificationId", notificationId)
             }
-            val requestCode = (notificationId.hashCode() and 0x7fffffff)
+            val requestCode = (notificationId.hashCode() and 0x7fffffff).coerceAtLeast(1001)
             val pendingIntent = PendingIntent.getActivity(
                 context,
                 requestCode,
@@ -200,16 +275,8 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
 
-            manager.notify(requestCode.coerceAtLeast(1001), builder.build())
+            manager.notify(requestCode, builder.build())
 
-            if (existingIds.size > 200) {
-                val trimmed = existingIds.toList().takeLast(120).toMutableSet()
-                trimmed.add(notificationId)
-                prefs.edit().putStringSet(KEY_SHOWN_PUSH_IDS, trimmed).apply()
-            } else {
-                existingIds.add(notificationId)
-                prefs.edit().putStringSet(KEY_SHOWN_PUSH_IDS, existingIds).apply()
-            }
             _lastPushStatusFlow.value = "Delivered: $title"
             return true
         }
@@ -337,12 +404,8 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
             language: String
         ) {
             if (userId.isBlank() || token.length < 10) return
-            val installationId = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ANDROID_ID
-            )?.takeIf { it.isNotBlank() } ?: userId
-            val safeId = installationId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-            val db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+            val safeId = computeInstallationDocId(context, userId)
+            val db = com.example.data.remote.FirestoreProvider.get(context)
             val docRef = db.collection("fcm_installations").document(safeId)
             val normalizedLang = if (language == "bn") "bn" else "en"
             val vapidKey = getWebPushVapidKey(context)
@@ -388,6 +451,18 @@ class OnlineQuizMessagingService : FirebaseMessagingService() {
                         "updatedAt" to System.currentTimeMillis()
                     )
                 ).await()
+            }
+        }
+
+        suspend fun unregisterCurrentInstallation(context: Context, userId: String) {
+            if (userId.isBlank()) return
+            val safeId = computeInstallationDocId(context, userId)
+            runCatching {
+                val db = com.example.data.remote.FirestoreProvider.get(context)
+                db.collection("fcm_installations").document(safeId).delete().await()
+            }
+            runCatching {
+                RealtimeDatabaseManager.fcmTokensRef().child(userId).child(safeId).removeValue().await()
             }
         }
     }

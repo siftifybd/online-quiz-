@@ -86,7 +86,7 @@ service cloud.firestore {
 
     function isValidUserPreferences(data) {
       return data.userId is string && data.userId.size() <= 128 &&
-             data.themeId in ['midnight_navy', 'royal_indigo', 'emerald_focus', 'light_academic', 'sunset_coral'] &&
+             data.themeId in ['midnight_navy', 'royal_indigo', 'emerald_focus', 'light_academic', 'sunset_coral', 'orange_pink'] &&
              data.themeMode in ['system', 'light', 'dark'] &&
              data.language in ['en', 'bn'] &&
              data.soundEnabled is bool &&
@@ -130,6 +130,10 @@ service cloud.firestore {
       return data.subjectId is string && data.subjectId.size() <= 128 &&
              data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 100 &&
              data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 120 &&
+             (!('descriptionEn' in data) || (data.descriptionEn is string && data.descriptionEn.size() <= 500)) &&
+             (!('descriptionBn' in data) || (data.descriptionBn is string && data.descriptionBn.size() <= 500)) &&
+             (!('iconName' in data) || (data.iconName is string && data.iconName.size() <= 60)) &&
+             (!('coverImageUrl' in data) || (data.coverImageUrl is string && data.coverImageUrl.size() <= 1000)) &&
              (!('parentId' in data) || (data.parentId is string && data.parentId.size() <= 128)) &&
              data.order is int &&
              data.archived is bool &&
@@ -281,6 +285,18 @@ service cloud.firestore {
                          )
                        );
       allow delete: if isValidId(userId) && isAdmin() && userId != 'LLRnT87ftxSbKIFCp5iVUuFCwSr1';
+
+      // User Saved Questions (Bookmarks)
+      match /saved_questions/{questionId} {
+        allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create, update: if isValidId(userId) && isValidId(questionId) &&
+                                 isOwner(userId) &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().questionId is string &&
+                                 incoming().questionId.size() >= 1 &&
+                                 isValidTimestamp(incoming().savedAt);
+        allow delete: if isValidId(userId) && isValidId(questionId) && (isOwner(userId) || isAdmin());
+      }
     }
 
     // User Preferences
@@ -504,7 +520,8 @@ service cloud.firestore {
 
     // App Configuration & Integration Status (Zero secrets in Firestore)
     match /app_config/{docId} {
-      allow get, list: if isSignedIn();
+      allow get: if docId in ['login_slider_settings', 'public_settings', 'feature_flags', 'branding'] || isSignedIn();
+      allow list: if isSignedIn();
       allow create, update, delete: if isValidId(docId) && isAdmin();
     }
     match /integration_status/{integrationId} {
@@ -611,12 +628,23 @@ service cloud.firestore {
     }
     match /wallet_transactions/{txId} {
       allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isFinanceOrAdmin());
-      allow create: if isSignedIn() && (isAdmin() || (incoming().userId == request.auth.uid && incoming().type in ['unlock_quiz', 'withdraw_request', 'withdraw_fee']));
+      allow create: if isSignedIn() && (
+        isAdmin() || (
+          incoming().userId == request.auth.uid &&
+          incoming().direction == 'debit' &&
+          incoming().amount >= 0 &&
+          incoming().type in ['unlock_quiz', 'withdraw_request', 'withdraw_fee']
+        )
+      );
       allow update, delete: if isAdmin();
     }
     match /deposit_requests/{reqId} {
       allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isFinanceOrAdmin());
-      allow create: if isSignedIn() && incoming().userId == request.auth.uid && incoming().status == 'pending' && incoming().amount > 0;
+      allow create: if isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().autoVerified == false &&
+        incoming().amount > 0;
       allow update, delete: if isAdmin();
     }
     match /withdrawal_requests/{reqId} {
@@ -631,6 +659,18 @@ service cloud.firestore {
     match /system_backups/{backupId} {
       allow get, list: if isAdmin();
       allow create, update, delete: if isAdmin();
+    }
+
+    // Personalized Quiz Sheet Assignments & Report Export Audit Jobs
+    match /quiz_assignments/{assignmentId} {
+      allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(assignmentId) && isSignedIn() && incoming().userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+    match /report_jobs/{reportId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(reportId) && isSignedIn() && (isAdmin() || incoming().userId == request.auth.uid);
+      allow update, delete: if isAdmin();
     }
   }
 }

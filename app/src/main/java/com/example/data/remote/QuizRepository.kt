@@ -7,29 +7,39 @@ import com.example.core.common.OperationType
 import com.example.core.common.handleFirestoreError
 import android.util.Base64
 import com.example.data.model.ActivityItem
+import com.example.data.model.AdminAuditLogItem
 import com.example.data.model.AdminManagedUser
+import com.example.data.model.AdminQuestionItem
+import com.example.data.model.AiSettingsConfig
 import com.example.data.model.AnswerReviewItem
 import com.example.data.model.AppPublicConfig
 import com.example.data.model.AutoPaymentRecord
 import com.example.data.model.BannerItem
+import com.example.data.model.BrandingConfig
 import com.example.data.model.CategoryItem
+import com.example.data.model.CsvImportQuestionRow
 import com.example.data.model.DepositRequest
+import com.example.data.model.DiagnosticCheckItem
 import com.example.data.model.EducationalBenefit
 import com.example.data.model.FcmInstallationItem
+import com.example.data.model.FeatureFlagsConfig
 import com.example.data.model.GlobalAnnouncement
 import com.example.data.model.IntegrationStatusItem
 import com.example.data.model.LearningPointsAccount
 import com.example.data.model.LearningPointsLedgerEntry
+import com.example.data.model.LoginSliderSettings
 import com.example.data.model.NotificationItem
 import com.example.data.model.PackUnlockItem
 import com.example.data.model.PublicCouponItem
 import com.example.data.model.PushNotificationConfig
 import com.example.data.model.QuestionReportItem
+import com.example.data.model.QuizAssignmentRecord
 import com.example.data.model.QuizResponse
 import com.example.data.model.QuizResult
 import com.example.data.model.QuizSession
 import com.example.data.model.QuizSheet
 import com.example.data.model.RewardLedgerEntry
+import com.example.data.model.SavedQuestionItem
 import com.example.data.model.SubjectItem
 import com.example.data.model.SupportMessage
 import com.example.data.model.SupportTicket
@@ -52,7 +62,10 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -65,9 +78,7 @@ class QuizRepository(
     private val storage: FirebaseStorage = FirebaseStorage.getInstance()
 ) {
     constructor(context: Context) : this(
-        db = FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = FirestoreProvider.get(context)
     )
 
     private fun requireUserId(): String =
@@ -248,6 +259,16 @@ class QuizRepository(
         db.collection("app_config").document("public_settings")
             .snapshots()
             .map { it.toObject(AppPublicConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .catch { emit(null) }
+
+    fun observeLoginSliderSettings(): Flow<LoginSliderSettings> =
+        db.collection("app_config").document("login_slider_settings")
+            .snapshots()
+            .map { snap ->
+                snap.toObject(LoginSliderSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: LoginSliderSettings()
+            }
+            .catch { emit(LoginSliderSettings()) }
 
     fun observePushConfig(): Flow<PushNotificationConfig> =
         db.collection("app_config").document("push_settings")
@@ -256,6 +277,7 @@ class QuizRepository(
                 snap.toObject(PushNotificationConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: PushNotificationConfig()
             }
+            .catch { emit(PushNotificationConfig()) }
 
     fun observeAuthBanners(): Flow<List<BannerItem>> =
         db.collection("banners")
@@ -274,6 +296,7 @@ class QuizRepository(
                     .sortedBy { it.order }
                     .take(3)
             }
+            .catch { emit(emptyList()) }
 
     fun observeActiveBanners(): Flow<List<BannerItem>> =
         db.collection("banners")
@@ -290,6 +313,7 @@ class QuizRepository(
                     }
                     .sortedBy { it.order }
             }
+            .catch { emit(emptyList()) }
 
     fun observeSubjects(): Flow<List<SubjectItem>> =
         db.collection("subjects")
@@ -783,6 +807,7 @@ class QuizRepository(
                 snap.toObject(WalletConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: WalletConfig()
             }
+            .catch { emit(WalletConfig()) }
 
     fun observeWalletAccount(userId: String): Flow<WalletAccount> =
         db.collection("wallet_accounts").document(userId)
@@ -831,6 +856,7 @@ class QuizRepository(
 
     fun observeAllDepositRequestsAdmin(): Flow<List<DepositRequest>> =
         db.collection("deposit_requests")
+            .limit(150)
             .snapshots()
             .map { snap ->
                 snap.toObjects(DepositRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -839,6 +865,7 @@ class QuizRepository(
 
     fun observeAllWithdrawalRequestsAdmin(): Flow<List<WithdrawalRequest>> =
         db.collection("withdrawal_requests")
+            .limit(150)
             .snapshots()
             .map { snap ->
                 snap.toObjects(WithdrawalRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -847,6 +874,7 @@ class QuizRepository(
 
     fun observeAutoPaymentRecordsAdmin(): Flow<List<AutoPaymentRecord>> =
         db.collection("auto_payment_records")
+            .limit(150)
             .snapshots()
             .map { snap ->
                 snap.toObjects(AutoPaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -940,6 +968,7 @@ class QuizRepository(
 
     fun observeAllUsersAdmin(): Flow<List<AdminManagedUser>> =
         db.collection("users")
+            .limit(200)
             .snapshots()
             .map { snap ->
                 snap.documents.map { doc ->
@@ -1169,6 +1198,7 @@ class QuizRepository(
 
     fun observeAllNotificationsAdmin(): Flow<List<GlobalAnnouncement>> =
         db.collection("notifications")
+            .limit(150)
             .snapshots()
             .map { snap ->
                 snap.toObjects(GlobalAnnouncement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1179,6 +1209,7 @@ class QuizRepository(
 
     fun observeFcmInstallationsAdmin(): Flow<List<FcmInstallationItem>> =
         db.collection("fcm_installations")
+            .limit(150)
             .snapshots()
             .map { snap ->
                 snap.toObjects(FcmInstallationItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1203,6 +1234,7 @@ class QuizRepository(
 
     fun observeQuestionReportsAdmin(): Flow<List<QuestionReportItem>> =
         db.collection("question_reports")
+            .limit(150)
             .snapshots()
             .map { snap ->
                 snap.toObjects(QuestionReportItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1336,5 +1368,566 @@ class QuizRepository(
     suspend fun deleteBenefitAdmin(benefitId: String): Result<Unit> = runCatching {
         requireUserId()
         db.collection("educational_benefits").document(benefitId).delete().await()
+    }
+
+    suspend fun addQuestionToSheetBankAdmin(
+        sheet: QuizSheet,
+        questionText: String,
+        optionA: String,
+        optionB: String,
+        optionC: String,
+        optionD: String,
+        correctOption: String,
+        difficulty: String = "medium"
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        val qRef = db.collection("questions").document()
+        val bankRef = db.collection("question_banks").document(sheet.bankId)
+        val sheetRef = db.collection("quiz_sheets").document(sheet.id)
+        val cleanCorrect = correctOption.trim().uppercase().takeIf { it in setOf("A", "B", "C", "D") } ?: "A"
+        val cleanDiff = difficulty.trim().lowercase().takeIf { it in setOf("easy", "medium", "hard") } ?: "medium"
+        val batch = db.batch()
+        batch.set(
+            qRef,
+            mapOf(
+                "subjectId" to sheet.subjectId,
+                "bankId" to sheet.bankId,
+                "language" to "bilingual",
+                "questionTextEn" to questionText.trim(),
+                "questionTextBn" to questionText.trim(),
+                "optionAEn" to optionA.trim(),
+                "optionBEn" to optionB.trim(),
+                "optionCEn" to optionC.trim(),
+                "optionDEn" to optionD.trim(),
+                "optionABn" to optionA.trim(),
+                "optionBBn" to optionB.trim(),
+                "optionCBn" to optionC.trim(),
+                "optionDBn" to optionD.trim(),
+                "correctOption" to cleanCorrect,
+                "difficulty" to cleanDiff,
+                "marks" to sheet.marksPerQuestion.coerceAtLeast(1.0),
+                "negativeMarks" to sheet.negativeMarks.coerceAtLeast(0.0),
+                "status" to "approved",
+                "version" to 1L,
+                "createdBy" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.update(
+            bankRef,
+            mapOf(
+                "questionCount" to FieldValue.increment(1L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.update(
+            sheetRef,
+            mapOf(
+                "questionCount" to FieldValue.increment(1L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.commit().await()
+        Unit
+    }
+
+    suspend fun updateQuizSheetAdmin(
+        sheetId: String,
+        titleEn: String,
+        titleBn: String,
+        durationSeconds: Long,
+        accessType: String,
+        priceBdt: Double,
+        rewardBdt: Double,
+        delayedResultRelease: Boolean
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val cleanTitleEn = titleEn.trim().take(160)
+        require(cleanTitleEn.isNotEmpty()) { "Sheet title is required" }
+        val cleanTitleBn = titleBn.trim().ifBlank { cleanTitleEn }.take(160)
+        val safeAccess = if (accessType == "paid_pack") "paid_pack" else "free"
+        db.collection("quiz_sheets").document(sheetId).update(
+            mapOf(
+                "titleEn" to cleanTitleEn,
+                "titleBn" to cleanTitleBn,
+                "durationSeconds" to durationSeconds.coerceIn(30L, 14400L),
+                "accessType" to safeAccess,
+                "priceBdt" to if (safeAccess == "paid_pack") priceBdt.coerceAtLeast(0.0) else 0.0,
+                "rewardBdt" to rewardBdt.coerceAtLeast(0.0),
+                "delayedResultRelease" to delayedResultRelease,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun deleteQuizSheetAdmin(sheetId: String): Result<Unit> = runCatching {
+        requireUserId()
+        db.collection("quiz_sheets").document(sheetId).delete().await()
+    }
+
+    fun observeDraftQuestionsAdmin(): Flow<List<AdminQuestionItem>> =
+        db.collection("questions")
+            .whereEqualTo("status", "draft")
+            .limit(150)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(AdminQuestionItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeAllSessionsAdmin(): Flow<List<QuizSession>> =
+        db.collection("quiz_sessions")
+            .whereEqualTo("status", "in_progress")
+            .limit(150)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuizSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.startedAt ?: Timestamp(0, 0) }
+            }
+
+    fun observePendingResultsAdmin(): Flow<List<QuizResult>> =
+        db.collection("quiz_results")
+            .whereEqualTo("published", false)
+            .limit(150)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuizResult::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeAuditLogsAdmin(): Flow<List<AdminAuditLogItem>> =
+        db.collection("admin_audit_logs")
+            .limit(80)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(AdminAuditLogItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    // --- V8: Branding, Feature Flags, AI Settings, Saved Questions, Categories & Bank CRUD, Lookup & Diagnostics ---
+
+    fun observeBrandingConfig(): Flow<BrandingConfig> =
+        db.collection("app_config").document("branding")
+            .snapshots()
+            .map { snap ->
+                snap.toObject(BrandingConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: BrandingConfig()
+            }
+            .catch { emit(BrandingConfig()) }
+
+    fun observeFeatureFlagsConfig(): Flow<FeatureFlagsConfig> =
+        db.collection("app_config").document("feature_flags")
+            .snapshots()
+            .map { snap ->
+                snap.toObject(FeatureFlagsConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: FeatureFlagsConfig()
+            }
+            .catch { emit(FeatureFlagsConfig()) }
+
+    fun observeAiSettingsConfig(): Flow<AiSettingsConfig> =
+        db.collection("app_config").document("ai_settings")
+            .snapshots()
+            .map { snap ->
+                snap.toObject(AiSettingsConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: AiSettingsConfig()
+            }
+            .catch { emit(AiSettingsConfig()) }
+
+    fun observeSavedQuestions(userId: String): Flow<List<SavedQuestionItem>> =
+        flow {
+            if (userId.isBlank()) {
+                emit(emptyList())
+                return@flow
+            }
+            emitAll(
+                db.collection("users").document(userId)
+                    .collection("saved_questions")
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(SavedQuestionItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.savedAt ?: Timestamp(0, 0) }
+                    }
+            )
+        }
+
+    suspend fun toggleSavedQuestion(item: SavedQuestionItem, currentlySaved: Boolean): Result<Boolean> = runCatching {
+        val uid = requireUserId()
+        val cleanId = item.questionId.ifBlank { item.id }.trim()
+        require(cleanId.isNotBlank()) { "Question ID required" }
+        val docRef = db.collection("users").document(uid)
+            .collection("saved_questions").document(cleanId)
+        if (currentlySaved) {
+            docRef.delete().await()
+            false
+        } else {
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "questionId" to cleanId,
+                    "resultId" to item.resultId,
+                    "sheetId" to item.sheetId,
+                    "sheetCode" to item.sheetCode,
+                    "sheetTitleEn" to item.sheetTitleEn,
+                    "sheetTitleBn" to item.sheetTitleBn,
+                    "questionTextEn" to item.questionTextEn,
+                    "questionTextBn" to item.questionTextBn,
+                    "selectedOption" to item.selectedOption,
+                    "correctOption" to item.correctOption,
+                    "explanationEn" to item.explanationEn,
+                    "explanationBn" to item.explanationBn,
+                    "savedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
+            true
+        }
+    }
+
+    suspend fun removeSavedQuestion(questionId: String): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        db.collection("users").document(uid)
+            .collection("saved_questions").document(questionId).delete().await()
+    }
+
+    fun observeAllCategoriesAdmin(): Flow<List<CategoryItem>> =
+        db.collection("categories")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(CategoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.order }
+            }
+
+    suspend fun saveCategoryAdmin(
+        categoryId: String?,
+        nameEn: String,
+        nameBn: String,
+        descriptionEn: String,
+        descriptionBn: String,
+        iconName: String,
+        order: Long,
+        archived: Boolean
+    ): Result<String> = runCatching {
+        requireUserId()
+        val cleanEn = nameEn.trim().take(100)
+        require(cleanEn.isNotEmpty()) { "Category name is required" }
+        val cleanBn = nameBn.trim().ifBlank { cleanEn }.take(120)
+        val ref = if (!categoryId.isNullOrBlank()) {
+            db.collection("categories").document(categoryId)
+        } else {
+            db.collection("categories").document()
+        }
+        val data = mutableMapOf<String, Any>(
+            "nameEn" to cleanEn,
+            "nameBn" to cleanBn,
+            "descriptionEn" to descriptionEn.trim().take(300),
+            "descriptionBn" to descriptionBn.trim().ifBlank { descriptionEn.trim() }.take(300),
+            "iconName" to iconName.trim().ifBlank { "category" }.take(40),
+            "order" to order,
+            "archived" to archived,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (categoryId.isNullOrBlank()) {
+            data["createdAt"] = FieldValue.serverTimestamp()
+        }
+        ref.set(data, SetOptions.merge()).await()
+        ref.id
+    }
+
+    suspend fun loadQuestionsForBankAdmin(bankId: String): Result<List<AdminQuestionItem>> = runCatching {
+        requireUserId()
+        db.collection("questions")
+            .whereEqualTo("bankId", bankId)
+            .get()
+            .await()
+            .toObjects(AdminQuestionItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+    }
+
+    suspend fun saveQuestionAdmin(
+        question: AdminQuestionItem,
+        sheet: QuizSheet?
+    ): Result<String> = runCatching {
+        val uid = requireUserId()
+        val isNew = question.id.isBlank()
+        val qRef = if (isNew) db.collection("questions").document() else db.collection("questions").document(question.id)
+        val correct = question.correctOption.trim().uppercase().takeIf { it in setOf("A", "B", "C", "D") } ?: "A"
+        val diff = question.difficulty.trim().lowercase().takeIf { it in setOf("easy", "medium", "hard") } ?: "medium"
+        val safeStatus = question.status.trim().lowercase().takeIf { it in setOf("draft", "approved", "archived") } ?: "approved"
+        val payload = mutableMapOf<String, Any>(
+            "subjectId" to question.subjectId.ifBlank { sheet?.subjectId.orEmpty() },
+            "bankId" to question.bankId.ifBlank { sheet?.bankId.orEmpty() },
+            "topic" to question.topic.trim().take(100),
+            "language" to "bilingual",
+            "questionTextEn" to question.questionTextEn.trim(),
+            "questionTextBn" to question.questionTextBn.trim().ifBlank { question.questionTextEn.trim() },
+            "optionAEn" to question.optionAEn.trim(),
+            "optionBEn" to question.optionBEn.trim(),
+            "optionCEn" to question.optionCEn.trim(),
+            "optionDEn" to question.optionDEn.trim(),
+            "optionABn" to question.optionABn.trim().ifBlank { question.optionAEn.trim() },
+            "optionBBn" to question.optionBBn.trim().ifBlank { question.optionBEn.trim() },
+            "optionCBn" to question.optionCBn.trim().ifBlank { question.optionCEn.trim() },
+            "optionDBn" to question.optionDBn.trim().ifBlank { question.optionDEn.trim() },
+            "explanationEn" to question.explanationEn.trim(),
+            "explanationBn" to question.explanationBn.trim().ifBlank { question.explanationEn.trim() },
+            "correctOption" to correct,
+            "difficulty" to diff,
+            "marks" to question.marks.coerceAtLeast(0.5),
+            "negativeMarks" to question.negativeMarks.coerceAtLeast(0.0),
+            "qualityFlag" to question.qualityFlag.trim(),
+            "reviewComment" to question.reviewComment.trim(),
+            "sourceLabel" to question.sourceLabel.trim().ifBlank { "manual" },
+            "status" to safeStatus,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (isNew) {
+            payload["version"] = 1L
+            payload["createdBy"] = uid
+            payload["createdAt"] = FieldValue.serverTimestamp()
+        }
+        val batch = db.batch()
+        batch.set(qRef, payload, SetOptions.merge())
+        if (isNew && sheet != null) {
+            if (sheet.bankId.isNotBlank()) {
+                batch.update(
+                    db.collection("question_banks").document(sheet.bankId),
+                    mapOf("questionCount" to FieldValue.increment(1L), "updatedAt" to FieldValue.serverTimestamp())
+                )
+            }
+            batch.update(
+                db.collection("quiz_sheets").document(sheet.id),
+                mapOf("questionCount" to FieldValue.increment(1L), "updatedAt" to FieldValue.serverTimestamp())
+            )
+        }
+        batch.commit().await()
+        qRef.id
+    }
+
+    suspend fun bulkImportQuestionsAdmin(
+        sheet: QuizSheet,
+        rows: List<CsvImportQuestionRow>
+    ): Result<Int> = runCatching {
+        val uid = requireUserId()
+        require(rows.isNotEmpty()) { "No valid questions parsed from CSV" }
+        rows.chunked(200).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { row ->
+                val qRef = db.collection("questions").document()
+                val correct = row.correctOption.trim().uppercase().takeIf { it in setOf("A", "B", "C", "D") } ?: "A"
+                val diff = row.difficulty.trim().lowercase().takeIf { it in setOf("easy", "medium", "hard") } ?: "medium"
+                batch.set(
+                    qRef,
+                    mapOf(
+                        "subjectId" to sheet.subjectId,
+                        "bankId" to sheet.bankId,
+                        "topic" to row.topic.trim(),
+                        "language" to "bilingual",
+                        "questionTextEn" to row.questionTextEn.trim(),
+                        "questionTextBn" to row.questionTextBn.trim().ifBlank { row.questionTextEn.trim() },
+                        "optionAEn" to row.optionAEn.trim(),
+                        "optionBEn" to row.optionBEn.trim(),
+                        "optionCEn" to row.optionCEn.trim(),
+                        "optionDEn" to row.optionDEn.trim(),
+                        "optionABn" to row.optionAEn.trim(),
+                        "optionBBn" to row.optionBEn.trim(),
+                        "optionCBn" to row.optionCEn.trim(),
+                        "optionDBn" to row.optionDEn.trim(),
+                        "explanationEn" to row.explanationEn.trim(),
+                        "explanationBn" to row.explanationEn.trim(),
+                        "correctOption" to correct,
+                        "difficulty" to diff,
+                        "marks" to sheet.marksPerQuestion.coerceAtLeast(1.0),
+                        "negativeMarks" to sheet.negativeMarks.coerceAtLeast(0.0),
+                        "sourceLabel" to "csv_import",
+                        "status" to "approved",
+                        "version" to 1L,
+                        "createdBy" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+        }
+        val updateBatch = db.batch()
+        if (sheet.bankId.isNotBlank()) {
+            updateBatch.update(
+                db.collection("question_banks").document(sheet.bankId),
+                mapOf("questionCount" to FieldValue.increment(rows.size.toLong()), "updatedAt" to FieldValue.serverTimestamp())
+            )
+        }
+        updateBatch.update(
+            db.collection("quiz_sheets").document(sheet.id),
+            mapOf("questionCount" to FieldValue.increment(rows.size.toLong()), "updatedAt" to FieldValue.serverTimestamp())
+        )
+        updateBatch.commit().await()
+        rows.size
+    }
+
+    suspend fun updateQuizSheetExamRulesAdmin(
+        sheetId: String,
+        perQuestionSeconds: Long,
+        autoAdvanceOnQuestionTimeout: Boolean,
+        allowQuestionBackNav: Boolean,
+        secureScreenEnabled: Boolean,
+        watermarkEnabled: Boolean,
+        allowReportDownload: Boolean,
+        generationMode: String
+    ): Result<Unit> = runCatching {
+        requireUserId()
+        val safeGen = if (generationMode in setOf("common", "personalized", "common_bank_randomized", "personalized_bank")) {
+            generationMode
+        } else {
+            "common"
+        }
+        db.collection("quiz_sheets").document(sheetId).update(
+            mapOf(
+                "perQuestionSeconds" to perQuestionSeconds.coerceIn(0L, 600L),
+                "autoAdvanceOnQuestionTimeout" to autoAdvanceOnQuestionTimeout,
+                "allowQuestionBackNav" to allowQuestionBackNav,
+                "secureScreenEnabled" to secureScreenEnabled,
+                "watermarkEnabled" to watermarkEnabled,
+                "allowReportDownload" to allowReportDownload,
+                "generationMode" to safeGen,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun ensureQuestionDeadline(
+        sessionId: String,
+        questionIndex: Int,
+        perQuestionSeconds: Long
+    ): Result<Long> = runCatching {
+        val uid = requireUserId()
+        require(perQuestionSeconds > 0L) { "Per-question timer disabled" }
+        val sessionRef = db.collection("quiz_sessions").document(sessionId)
+        val idxKey = questionIndex.coerceAtLeast(0).toString()
+        db.runTransaction { tx ->
+            val snap = tx.get(sessionRef)
+            val ownerId = snap.getString("userId").orEmpty()
+            require(ownerId == uid) { "Session belongs to another user" }
+            val status = snap.getString("status").orEmpty()
+            require(status == "in_progress") { "Session is not in progress" }
+
+            @Suppress("UNCHECKED_CAST")
+            val existingDeadlines = snap.get("questionDeadlinesMs") as? Map<String, Any?>
+            val existingVal = (existingDeadlines?.get(idxKey) as? Number)?.toLong()
+            if (existingVal != null && existingVal > 0L) {
+                return@runTransaction existingVal
+            }
+
+            val expiresAtMs = snap.getTimestamp("expiresAt")?.toDate()?.time ?: Long.MAX_VALUE
+            val nowMs = System.currentTimeMillis()
+            val candidateDeadline = nowMs + (perQuestionSeconds.coerceIn(5L, 600L) * 1000L)
+            val effectiveDeadline = minOf(candidateDeadline, expiresAtMs)
+
+            tx.update(
+                sessionRef,
+                mapOf(
+                    "questionDeadlinesMs.$idxKey" to effectiveDeadline,
+                    "currentQuestionIndex" to questionIndex.coerceAtLeast(0).toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            effectiveDeadline
+        }.await()
+    }
+
+    suspend fun updateCurrentQuestionIndex(sessionId: String, index: Int): Result<Unit> = runCatching {
+        requireUserId()
+        db.collection("quiz_sessions").document(sessionId).update(
+            mapOf(
+                "currentQuestionIndex" to index.coerceAtLeast(0).toLong(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Unit
+    }
+
+    suspend fun saveAiSettingsAdmin(config: AiSettingsConfig): Result<Unit> = runCatching {
+        requireUserId()
+        db.collection("app_config").document("ai_settings").set(
+            mapOf(
+                "aiEnabled" to config.aiEnabled,
+                "defaultModel" to config.defaultModel.trim().ifBlank { GeminiModelCatalog.DEFAULT_REST_MODEL },
+                "liveModel" to config.liveModel.trim().ifBlank { GeminiModelCatalog.DEFAULT_LIVE_MODEL },
+                "customPromptPrefix" to config.customPromptPrefix.trim().take(500),
+                "defaultDifficulty" to config.defaultDifficulty.takeIf { it in setOf("easy", "medium", "hard") }.orEmpty().ifBlank { "medium" },
+                "defaultLanguage" to config.defaultLanguage.takeIf { it in setOf("en", "bn", "bilingual") }.orEmpty().ifBlank { "bilingual" },
+                "defaultMarks" to config.defaultMarks.coerceAtLeast(0.5),
+                "requireExplanations" to config.requireExplanations,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        ).await()
+    }
+
+    fun observeAllResultsAdmin(): Flow<List<QuizResult>> =
+        db.collection("quiz_results")
+            .limit(120)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuizResult::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    fun observeAllAssignmentsAdmin(): Flow<List<QuizAssignmentRecord>> =
+        db.collection("quiz_assignments")
+            .limit(100)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuizAssignmentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
+    suspend fun runDiagnosticsCheck(): Result<List<DiagnosticCheckItem>> = runCatching {
+        requireUserId()
+        coroutineScope {
+            val sheetsDef = async { db.collection("quiz_sheets").limit(100).get().await() }
+            val brandingDef = async { db.collection("app_config").document("branding").get().await() }
+            val flagsDef = async { db.collection("app_config").document("feature_flags").get().await() }
+            val vapidDef = async { db.collection("app_config").document("push_settings").get().await() }
+
+            val checks = mutableListOf<DiagnosticCheckItem>()
+            val sheets = sheetsDef.await().toObjects(QuizSheet::class.java)
+            val zeroQuestionSheets = sheets.filter { it.questionCount <= 0L && it.status == "published" }
+            checks += DiagnosticCheckItem(
+                id = "sheets_health",
+                titleEn = "Published Sheets Integrity",
+                titleBn = "প্রকাশিত শিটের অবস্থা",
+                status = if (zeroQuestionSheets.isEmpty()) "ok" else "warning",
+                detail = if (zeroQuestionSheets.isEmpty()) "${sheets.size} quiz sheets verified"
+                else "${zeroQuestionSheets.size} published sheets have 0 questions"
+            )
+            val brandingSnap = brandingDef.await()
+            checks += DiagnosticCheckItem(
+                id = "branding_doc",
+                titleEn = "Branding & Contact Config",
+                titleBn = "ব্র্যান্ডিং ও যোগাযোগ কনফিগ",
+                status = if (brandingSnap.exists()) "ok" else "warning",
+                detail = if (brandingSnap.exists()) "Configured (${brandingSnap.getString("brandName") ?: "Online Quiz"})"
+                else "Using default app branding; save in Branding & Flags tab"
+            )
+            val flagsSnap = flagsDef.await()
+            checks += DiagnosticCheckItem(
+                id = "flags_doc",
+                titleEn = "Feature Flags & Version Gate",
+                titleBn = "ফিচার ফ্ল্যাগ ও ভার্সন পলিসি",
+                status = if (flagsSnap.exists()) "ok" else "warning",
+                detail = if (flagsSnap.exists()) "Synced (minVersion=${flagsSnap.getLong("minVersionCode") ?: 1})"
+                else "Default flags active; save to initialize feature_flags doc"
+            )
+            val vapidSnap = vapidDef.await()
+            checks += DiagnosticCheckItem(
+                id = "push_doc",
+                titleEn = "Push & VAPID Configuration",
+                titleBn = "পুশ ও VAPID কনফিগ",
+                status = if (vapidSnap.exists()) "ok" else "warning",
+                detail = if (vapidSnap.exists()) "Active push settings loaded" else "Using built-in VAPID certificate"
+            )
+            checks
+        }
     }
 }

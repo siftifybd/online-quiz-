@@ -3,6 +3,7 @@ package com.example.core.theme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
 enum class AppThemeId(val id: String) {
@@ -10,7 +11,8 @@ enum class AppThemeId(val id: String) {
     ROYAL_INDIGO("royal_indigo"),
     EMERALD_FOCUS("emerald_focus"),
     LIGHT_ACADEMIC("light_academic"),
-    SUNSET_CORAL("sunset_coral");
+    SUNSET_CORAL("sunset_coral"),
+    ORANGE_PINK("orange_pink");
 
     companion object {
         fun fromId(id: String?): AppThemeId =
@@ -189,6 +191,69 @@ val SunsetCoralDarkColors: ColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF4A3154),
     error = Color(0xFFFF7A85),
     onError = Color(0xFF41000B)
+)
+
+// 6. Orange-Pink Modern Academic (V8)
+val OrangePinkLightColors: ColorScheme = lightColorScheme(
+    primary = Color(0xFFFF873D),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFE5D3),
+    onPrimaryContainer = Color(0xFF4D1D00),
+    secondary = Color(0xFFF45191),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFFFDCE9),
+    onSecondaryContainer = Color(0xFF4D0827),
+    tertiary = Color(0xFF22C55E),
+    onTertiary = Color(0xFFFFFFFF),
+    background = Color(0xFFFFF8F8),
+    onBackground = Color(0xFF241B22),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF241B22),
+    surfaceVariant = Color(0xFFFCEEF2),
+    onSurfaceVariant = Color(0xFF786A73),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFF4F6),
+    surfaceContainer = Color(0xFFFCECF0),
+    surfaceContainerHigh = Color(0xFFF8E1E8),
+    surfaceContainerHighest = Color(0xFFF2D6DF),
+    outline = Color(0xFFD9B8C5),
+    outlineVariant = Color(0xFFEFDCE3),
+    error = Color(0xFFEF4444),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFE4E6),
+    onErrorContainer = Color(0xFF6B090D)
+)
+
+val OrangePinkDarkColors: ColorScheme = darkColorScheme(
+    primary = Color(0xFFFF873D),
+    onPrimary = Color(0xFF331100),
+    primaryContainer = Color(0xFF5D2608),
+    onPrimaryContainer = Color(0xFFFFDFC8),
+    secondary = Color(0xFFF45191),
+    onSecondary = Color(0xFF3D001C),
+    secondaryContainer = Color(0xFF611637),
+    onSecondaryContainer = Color(0xFFFFD8E6),
+    tertiary = Color(0xFF4ADE80),
+    onTertiary = Color(0xFF002E14),
+    background = Color(0xFF17131A),
+    onBackground = Color(0xFFFBF4F7),
+    surface = Color(0xFF231C28),
+    onSurface = Color(0xFFFBF4F7),
+    surfaceVariant = Color(0xFF302636),
+    onSurfaceVariant = Color(0xFFD5C4CE),
+    surfaceContainerLowest = Color(0xFF120E14),
+    surfaceContainerLow = Color(0xFF1D1721),
+    surfaceContainer = Color(0xFF231C28),
+    surfaceContainerHigh = Color(0xFF2F2536),
+    surfaceContainerHighest = Color(0xFF3B2F43),
+    outline = Color(0xFF5D4B66),
+    outlineVariant = Color(0xFF3D3044),
+    error = Color(0xFFFF7A85),
+    onError = Color(0xFF41000B)
+)
+
+val BrandOrangePinkBrush: Brush = Brush.horizontalGradient(
+    colors = listOf(Color(0xFFFF873D), Color(0xFFF45191))
 )
 
 fun applyAccentPreset(base: ColorScheme, preset: AccentPreset, isLight: Boolean): ColorScheme {

@@ -30,6 +30,8 @@ export interface AdminSharedProps {
   pointsLedger: Record<string, any>[];
   aiJobs: Record<string, any>[];
   notifications: Record<string, any>[];
+  fcmInstallations: Record<string, any>[];
+  pushConfig: Record<string, any>;
   reports: Record<string, any>[];
   auditLogs: Record<string, any>[];
   integrations: Record<string, any>[];
@@ -38,10 +40,14 @@ export interface AdminSharedProps {
   themeConfigs: Record<string, any>[];
   publicConfig: Record<string, any>;
   walletConfig: Record<string, any>;
+  loginSliderSettings: Record<string, any>;
+  onNavigate?: (sectionId: string) => void;
   depositRequests: Record<string, any>[];
   withdrawalRequests: Record<string, any>[];
   autoPaymentRecords: Record<string, any>[];
   systemBackups: Record<string, any>[];
+  brandingConfig: Record<string, any>;
+  featureFlagsConfig: Record<string, any>;
 }
 
 export function OverviewSection({ p }: { p: AdminSharedProps }) {
@@ -92,6 +98,32 @@ export function OverviewSection({ p }: { p: AdminSharedProps }) {
           <div className="metric-value">{openTickets + openReports}</div>
         </div>
       </div>
+
+      {p.onNavigate && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <h3 style={{ marginBottom: 10 }}>{p.lang === "bn" ? "দ্রুত মডিউল নেভিগেশন" : "Quick Module Navigation"}</h3>
+          <div className="row-actions" style={{ flexWrap: "wrap", gap: 8 }}>
+            {[
+              ["wallet_finance", "Wallet & Finance"],
+              ["notifications", "Push Notifications"],
+              ["banners", "Sliders & Login/Reg"],
+              ["integrations", "Gemini & ImageBB"],
+              ["users", "Users & Roles"],
+              ["quiz_sheets", "Subjects & Quizzes"],
+              ["ai_generator", "Gemini AI Generator"],
+              ["support", "Support Inbox"],
+              ["app_config", "App Settings"],
+              ["branding_flags", "Branding & Flags"],
+              ["lookup_moderation", "Lookup & Moderation"],
+              ["maintenance", "Maintenance Mode"],
+            ].map(([id, label]) => (
+              <button key={id} className="btn" type="button" onClick={() => p.onNavigate?.(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid-2" style={{ marginBottom: 16 }}>
         <div className="card">

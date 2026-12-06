@@ -64,6 +64,7 @@ import com.example.core.theme.QuizSemanticColors
 import com.example.data.model.AutoPaymentRecord
 import com.example.data.model.BannerItem
 import com.example.data.model.IntegrationStatusItem
+import com.example.data.model.LoginSliderSettings
 import com.example.data.model.SystemBackupItem
 import com.example.data.model.WalletConfig
 
@@ -83,13 +84,31 @@ internal fun WalletAndAutoPayAdminSection(
         maxWithdraw: Double,
         providerNumbers: Map<String, String>
     ) -> Unit,
+    onSaveWalletConfigExtended: ((
+        walletEnabled: Boolean,
+        autoVerifyEnabled: Boolean,
+        minDeposit: Double,
+        maxDeposit: Double,
+        defaultDepositAmount: Double,
+        minWithdraw: Double,
+        maxWithdraw: Double,
+        providerNumbers: Map<String, String>,
+        depositMode: String,
+        methodEnabled: Map<String, Boolean>
+    ) -> Unit)? = null,
     onAddAutoPayRecord: (provider: String, trxId: String, amount: Double, senderNumber: String) -> Unit
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
 
     var walletEnabled by remember(walletConfig) { mutableStateOf(walletConfig.walletEnabled) }
-    var autoVerify by remember(walletConfig) { mutableStateOf(walletConfig.autoVerifyEnabled) }
+    var depositMode by remember(walletConfig) {
+        mutableStateOf(
+            walletConfig.depositMode.ifBlank {
+                if (walletConfig.autoVerifyEnabled) "auto" else "manual"
+            }
+        )
+    }
     var minDep by remember(walletConfig) { mutableStateOf(walletConfig.minDeposit.toLong().toString()) }
     var maxDep by remember(walletConfig) { mutableStateOf(walletConfig.maxDeposit.toLong().toString()) }
     var defDep by remember(walletConfig) { mutableStateOf(walletConfig.defaultDepositAmount.toLong().toString()) }
@@ -99,6 +118,10 @@ internal fun WalletAndAutoPayAdminSection(
     var nagadNum by remember(walletConfig) { mutableStateOf(walletConfig.providerNumbers["nagad"].orEmpty()) }
     var rocketNum by remember(walletConfig) { mutableStateOf(walletConfig.providerNumbers["rocket"].orEmpty()) }
     var upayNum by remember(walletConfig) { mutableStateOf(walletConfig.providerNumbers["upay"].orEmpty()) }
+    var bkashEnabled by remember(walletConfig) { mutableStateOf(walletConfig.methodEnabled["bkash"] != false) }
+    var nagadEnabled by remember(walletConfig) { mutableStateOf(walletConfig.methodEnabled["nagad"] != false) }
+    var rocketEnabled by remember(walletConfig) { mutableStateOf(walletConfig.methodEnabled["rocket"] != false) }
+    var upayEnabled by remember(walletConfig) { mutableStateOf(walletConfig.methodEnabled["upay"] != false) }
 
     var apProvider by remember { mutableStateOf("bkash") }
     var apTrxId by remember { mutableStateOf("") }
@@ -113,10 +136,42 @@ internal fun WalletAndAutoPayAdminSection(
                     Text("Wallet Enabled")
                     Switch(checked = walletEnabled, onCheckedChange = { walletEnabled = it })
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Auto-Verify TrxID")
-                    Switch(checked = autoVerify, onCheckedChange = { autoVerify = it })
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(s.depositModeLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    StatusBadge(
+                        label = s.gatewayNotConfiguredLabel,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
                 }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = depositMode == "auto",
+                        onClick = { depositMode = "auto" },
+                        label = { Text(s.autoModeLabel) },
+                        modifier = Modifier.testTag("admin_deposit_mode_auto")
+                    )
+                    FilterChip(
+                        selected = depositMode == "manual",
+                        onClick = { depositMode = "manual" },
+                        label = { Text(s.manualModeLabel) },
+                        modifier = Modifier.testTag("admin_deposit_mode_manual")
+                    )
+                }
+                Text(
+                    text = if (depositMode == "auto") s.autoVerifyActiveHint else s.manualVerifyActiveHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = s.gatewayNotConfiguredNotice,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(minDep, { minDep = it }, label = { Text("Min Deposit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                     OutlinedTextField(maxDep, { maxDep = it }, label = { Text("Max Deposit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
@@ -126,22 +181,77 @@ internal fun WalletAndAutoPayAdminSection(
                     OutlinedTextField(minWd, { minWd = it }, label = { Text("Min Withdraw") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(maxWd, { maxWd = it }, label = { Text("Max Withdraw") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(bkashNum, { bkashNum = it }, label = { Text("bKash Merchant Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(nagadNum, { nagadNum = it }, label = { Text("Nagad Merchant Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(rocketNum, { rocketNum = it }, label = { Text("Rocket Merchant Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(upayNum, { upayNum = it }, label = { Text("Upay Merchant Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+                Text(s.enabledMethodsLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                listOf(
+                    Triple("bkash", "bKash Merchant Number", Pair(bkashNum, bkashEnabled)),
+                    Triple("nagad", "Nagad Merchant Number", Pair(nagadNum, nagadEnabled)),
+                    Triple("rocket", "Rocket Merchant Number", Pair(rocketNum, rocketEnabled)),
+                    Triple("upay", "Upay Merchant Number", Pair(upayNum, upayEnabled))
+                ).forEach { (id, label, statePair) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = statePair.first,
+                            onValueChange = { next ->
+                                when (id) {
+                                    "bkash" -> bkashNum = next
+                                    "nagad" -> nagadNum = next
+                                    "rocket" -> rocketNum = next
+                                    else -> upayNum = next
+                                }
+                            },
+                            label = { Text(label) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = statePair.second,
+                            onCheckedChange = { checked ->
+                                when (id) {
+                                    "bkash" -> bkashEnabled = checked
+                                    "nagad" -> nagadEnabled = checked
+                                    "rocket" -> rocketEnabled = checked
+                                    else -> upayEnabled = checked
+                                }
+                            },
+                            modifier = Modifier.testTag("admin_method_switch_$id")
+                        )
+                    }
+                }
                 Button(
                     onClick = {
-                        onSaveWalletConfig(
-                            walletEnabled,
-                            autoVerify,
-                            minDep.toDoubleOrNull() ?: 20.0,
-                            maxDep.toDoubleOrNull() ?: 50000.0,
-                            defDep.toDoubleOrNull() ?: 50.0,
-                            minWd.toDoubleOrNull() ?: 100.0,
-                            maxWd.toDoubleOrNull() ?: 25000.0,
-                            mapOf("bkash" to bkashNum, "nagad" to nagadNum, "rocket" to rocketNum, "upay" to upayNum)
-                        )
+                        val nums = mapOf("bkash" to bkashNum, "nagad" to nagadNum, "rocket" to rocketNum, "upay" to upayNum)
+                        val methods = mapOf("bkash" to bkashEnabled, "nagad" to nagadEnabled, "rocket" to rocketEnabled, "upay" to upayEnabled)
+                        val auto = depositMode == "auto"
+                        if (onSaveWalletConfigExtended != null) {
+                            onSaveWalletConfigExtended(
+                                walletEnabled,
+                                auto,
+                                minDep.toDoubleOrNull() ?: 20.0,
+                                maxDep.toDoubleOrNull() ?: 50000.0,
+                                defDep.toDoubleOrNull() ?: 50.0,
+                                minWd.toDoubleOrNull() ?: 100.0,
+                                maxWd.toDoubleOrNull() ?: 25000.0,
+                                nums,
+                                depositMode,
+                                methods
+                            )
+                        } else {
+                            onSaveWalletConfig(
+                                walletEnabled,
+                                auto,
+                                minDep.toDoubleOrNull() ?: 20.0,
+                                maxDep.toDoubleOrNull() ?: 50000.0,
+                                defDep.toDoubleOrNull() ?: 50.0,
+                                minWd.toDoubleOrNull() ?: 100.0,
+                                maxWd.toDoubleOrNull() ?: 25000.0,
+                                nums
+                            )
+                        }
                     },
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth().testTag("admin_save_wallet_cfg_btn")
@@ -195,14 +305,17 @@ internal fun WalletAndAutoPayAdminSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SlidersAdminSection(
     banners: List<BannerItem>,
+    loginSliderSettings: LoginSliderSettings = LoginSliderSettings(),
     isBusy: Boolean,
     onCreateBanner: (context: Context, imageUri: Uri?, imageUrl: String, title: String, subtitle: String, placement: String, order: Long, onDone: () -> Unit) -> Unit,
     onDeleteBanner: (String) -> Unit,
     onToggleBannerActive: (bannerId: String, active: Boolean) -> Unit = { _, _ -> },
-    onUpdateBanner: (bannerId: String, title: String, subtitle: String, placement: String, order: Long, active: Boolean) -> Unit = { _, _, _, _, _, _ -> }
+    onUpdateBanner: (bannerId: String, title: String, subtitle: String, placement: String, order: Long, active: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onSaveLoginSliderSettings: (LoginSliderSettings) -> Unit = {}
 ) {
     val s = strings()
     val context = LocalContext.current
@@ -213,6 +326,16 @@ internal fun SlidersAdminSection(
     var placement by remember { mutableStateOf("home") }
     var orderInput by remember { mutableStateOf("1") }
     var editingBanner by remember { mutableStateOf<BannerItem?>(null) }
+
+    var lsEnabled by remember(loginSliderSettings) { mutableStateOf(loginSliderSettings.enabled) }
+    var lsShowOnLogin by remember(loginSliderSettings) { mutableStateOf(loginSliderSettings.showOnLogin) }
+    var lsShowOnRegister by remember(loginSliderSettings) { mutableStateOf(loginSliderSettings.showOnRegister) }
+    var lsAutoPlay by remember(loginSliderSettings) { mutableStateOf(loginSliderSettings.autoPlay) }
+    var lsInterval by remember(loginSliderSettings) { mutableStateOf(loginSliderSettings.intervalSeconds.toString()) }
+    var lsEffect by remember(loginSliderSettings) { mutableStateOf(loginSliderSettings.transitionEffect.ifBlank { "slide" }) }
+    var lsSwipe by remember(loginSliderSettings) { mutableStateOf(loginSliderSettings.swipeEnabled) }
+    var lsIndicators by remember(loginSliderSettings) { mutableStateOf(loginSliderSettings.showIndicators) }
+    var lsLoop by remember(loginSliderSettings) { mutableStateOf(loginSliderSettings.infiniteLoop) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) selectedUri = uri
@@ -266,6 +389,77 @@ internal fun SlidersAdminSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(
+            modifier = Modifier.testTag("login_slider_settings_card"),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(s.loginSliderSettingsTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.enableAuthSliderLabel)
+                    Switch(checked = lsEnabled, onCheckedChange = { lsEnabled = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.showOnLoginLabel)
+                    Switch(checked = lsShowOnLogin, onCheckedChange = { lsShowOnLogin = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.showOnRegisterLabel)
+                    Switch(checked = lsShowOnRegister, onCheckedChange = { lsShowOnRegister = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.autoPlaySliderLabel)
+                    Switch(checked = lsAutoPlay, onCheckedChange = { lsAutoPlay = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.swipeEnabledLabel)
+                    Switch(checked = lsSwipe, onCheckedChange = { lsSwipe = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.showIndicatorsLabel)
+                    Switch(checked = lsIndicators, onCheckedChange = { lsIndicators = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(s.infiniteLoopLabel)
+                    Switch(checked = lsLoop, onCheckedChange = { lsLoop = it })
+                }
+                Text(s.transitionEffectLabel, style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = lsEffect == "slide", onClick = { lsEffect = "slide" }, label = { Text("Slide") })
+                    FilterChip(selected = lsEffect == "fade", onClick = { lsEffect = "fade" }, label = { Text("Fade") })
+                }
+                OutlinedTextField(
+                    value = lsInterval,
+                    onValueChange = { lsInterval = it.filter(Char::isDigit).take(2) },
+                    label = { Text(s.sliderIntervalLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        onSaveLoginSliderSettings(
+                            LoginSliderSettings(
+                                enabled = lsEnabled,
+                                showOnLogin = lsShowOnLogin,
+                                showOnRegister = lsShowOnRegister,
+                                autoPlay = lsAutoPlay,
+                                intervalSeconds = (lsInterval.toIntOrNull() ?: 5).coerceIn(2, 30),
+                                transitionEffect = lsEffect,
+                                swipeEnabled = lsSwipe,
+                                showIndicators = lsIndicators,
+                                infiniteLoop = lsLoop
+                            )
+                        )
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth().testTag("save_login_slider_settings_btn")
+                ) {
+                    Text(s.saveBtn)
+                }
+            }
+        }
+
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Image Slider (ImgBB / URL)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -346,7 +540,8 @@ internal fun BackupAndIntegrationsAdminSection(
     onConfigureBackup: (connected: Boolean, schedule: String) -> Unit,
     onRunBackupSync: () -> Unit,
     onTestOrSaveIntegration: (provider: String, apiKey: String?) -> Unit,
-    onRemoveIntegration: (provider: String) -> Unit
+    onRemoveIntegration: (provider: String) -> Unit,
+    onOpenGeminiLiveSettings: () -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
@@ -410,27 +605,60 @@ internal fun BackupAndIntegrationsAdminSection(
         listOf("gemini" to "Gemini AI", "imagebb" to "ImgBB Image Hosting").forEach { (id, title) ->
             val current = integrations.firstOrNull { it.provider == id || it.id == id }
             val inputVal = if (id == "gemini") geminiKeyInput else imgbbKeyInput
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+            val statusLower = current?.status?.lowercase().orEmpty()
+            val signalBg = when (statusLower) {
+                "connected" -> QuizSemanticColors.Correct.copy(alpha = 0.16f)
+                "error" -> MaterialTheme.colorScheme.errorContainer
+                else -> MaterialTheme.colorScheme.surfaceVariant
+            }
+            val signalFg = when (statusLower) {
+                "connected" -> QuizSemanticColors.Correct
+                "error" -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            val signalText = when (statusLower) {
+                "connected" -> s.connectedSignalLabel.uppercase()
+                "error" -> s.disconnectedSignalLabel.uppercase()
+                else -> "NOT CONFIGURED"
+            }
+            Card(
+                modifier = Modifier.testTag("integration_card_$id"),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+            ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp), tint = signalFg)
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                         StatusBadge(
-                            label = (current?.status ?: "not_configured").uppercase(),
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            label = signalText,
+                            containerColor = signalBg,
+                            contentColor = signalFg
                         )
                     }
                     val maskedHint = current?.maskedKeyHint
                     if (!maskedHint.isNullOrBlank()) {
                         Text("Key: $maskedHint", style = MaterialTheme.typography.bodySmall)
                     }
+                    if (!current?.modelName.isNullOrBlank() || (current?.latencyMs ?: 0L) > 0L) {
+                        val parts = buildList {
+                            if (!current?.modelName.isNullOrBlank()) add(current!!.modelName)
+                            if ((current?.latencyMs ?: 0L) > 0L) add("${s.latencyLabel}: ${current!!.latencyMs} ms")
+                        }
+                        Text(parts.joinToString(" • "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (!current?.lastMessage.isNullOrBlank()) {
+                        Text(
+                            text = current!!.lastMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (statusLower == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     OutlinedTextField(
                         value = inputVal,
                         onValueChange = { if (id == "gemini") geminiKeyInput = it else imgbbKeyInput = it },
-                        label = { Text("Enter new $title API key (optional to test)") },
+                        label = { Text("Enter new $title API key (optional to re-test)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -443,12 +671,20 @@ internal fun BackupAndIntegrationsAdminSection(
                                 if (id == "gemini") geminiKeyInput = "" else imgbbKeyInput = ""
                             },
                             enabled = !isBusy,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Test & Save") }
+                            modifier = Modifier.weight(1f).testTag("test_save_${id}_btn")
+                        ) { Text(s.testAndSaveBtn) }
                         OutlinedButton(
                             onClick = { onRemoveIntegration(id) },
                             enabled = !isBusy
                         ) { Text("Remove") }
+                    }
+                    if (id == "gemini") {
+                        OutlinedButton(
+                            onClick = onOpenGeminiLiveSettings,
+                            modifier = Modifier.fillMaxWidth().testTag("backup_open_gemini_live_btn")
+                        ) {
+                            Text(s.openGeminiLiveSettingsBtn)
+                        }
                     }
                 }
             }

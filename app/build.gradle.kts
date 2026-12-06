@@ -111,9 +111,10 @@ dependencies {
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.database)
   implementation(libs.firebase.auth)
-  implementation(libs.firebase.functions) {
-    exclude(group = "com.google.firebase", module = "firebase-iid")
-  }
+  // Cloud Functions disabled — app runs directly over Firebase Firestore & Realtime Database
+  // implementation(libs.firebase.functions) {
+  //   exclude(group = "com.google.firebase", module = "firebase-iid")
+  // }
   implementation(libs.firebase.messaging)
   implementation(libs.firebase.storage)
   implementation(libs.androidx.credentials)
@@ -126,7 +127,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   implementation(libs.zxing.core)

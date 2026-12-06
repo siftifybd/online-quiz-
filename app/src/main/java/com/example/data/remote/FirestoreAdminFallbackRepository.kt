@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.model.AdminManagedUser
 import com.example.data.model.GlobalAnnouncement
+import com.example.data.model.LoginSliderSettings
 import com.example.data.model.WalletAccount
 import com.example.data.model.WalletConfig
 import com.google.firebase.Firebase
@@ -13,7 +14,8 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
-import com.google.firebase.functions.FirebaseFunctionsException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 import java.security.MessageDigest
 import java.util.UUID
@@ -21,18 +23,8 @@ import java.util.UUID
 internal fun isFunctionNotDeployed(e: Throwable): Boolean {
     var cur: Throwable? = e
     while (cur != null) {
-        if (cur is FirebaseFunctionsException) {
-            if (cur.code in setOf(
-                    FirebaseFunctionsException.Code.NOT_FOUND,
-                    FirebaseFunctionsException.Code.UNIMPLEMENTED,
-                    FirebaseFunctionsException.Code.UNAVAILABLE
-                )
-            ) {
-                return true
-            }
-        }
         val msg = cur.message.orEmpty().uppercase()
-        if (msg.contains("NOT_FOUND") || msg.contains("UNIMPLEMENTED")) {
+        if (msg.contains("NOT_FOUND") || msg.contains("UNIMPLEMENTED") || msg.contains("UNAVAILABLE")) {
             return true
         }
         cur = cur.cause
@@ -40,12 +32,8 @@ internal fun isFunctionNotDeployed(e: Throwable): Boolean {
     return false
 }
 
-internal fun resolveFirestoreInstance(context: Context?): FirebaseFirestore {
-    val dbId = runCatching {
-        context?.applicationContext?.getString(R.string.firestore_database_id)
-    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "ai-studio-android-onlinequ-eef2f770-c77b-4b4f-a3ca-2813879b3374"
-    return FirebaseFirestore.getInstance(dbId)
-}
+internal fun resolveFirestoreInstance(context: Context?): FirebaseFirestore =
+    FirestoreProvider.get(context)
 
 class FirestoreAdminFallbackRepository(
     private val context: Context? = null,
@@ -106,14 +94,20 @@ class FirestoreAdminFallbackRepository(
         val cfgSnap = db.collection("app_config").document("wallet_settings").get().await()
         val cfg = cfgSnap.toObject(WalletConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: WalletConfig()
         require(cfg.walletEnabled) { "Wallet deposits are currently disabled by Admin." }
+        require(cfg.methodEnabled[cleanProv] != false) {
+            "${cleanProv.uppercase()} deposits are currently disabled by Admin."
+        }
         require(amount >= cfg.minDeposit && amount <= cfg.maxDeposit) {
             "Amount must be between ৳${cfg.minDeposit.toInt()} and ৳${cfg.maxDeposit.toInt()}"
         }
 
         val reqRef = db.collection("deposit_requests").document()
+        val receiptId = "RCP-${reqRef.id.take(8).uppercase()}"
+        val modeAtSubmission = if (cfg.autoVerifyEnabled && cfg.depositMode != "manual") "auto" else "manual"
         val merchant = cfg.providerNumbers[cleanProv].orEmpty()
         reqRef.set(
             mapOf(
+                "receiptId" to receiptId,
                 "userId" to uid,
                 "userEmail" to (auth.currentUser?.email ?: ""),
                 "provider" to cleanProv,
@@ -121,6 +115,8 @@ class FirestoreAdminFallbackRepository(
                 "trxId" to cleanTrx,
                 "senderNumber" to senderNumber.trim(),
                 "merchantNumber" to merchant,
+                "modeAtSubmission" to modeAtSubmission,
+                "verificationSource" to "manual_review",
                 "status" to "pending",
                 "autoVerified" to false,
                 "verifiedBy" to "",
@@ -137,7 +133,10 @@ class FirestoreAdminFallbackRepository(
             status = "pending",
             autoVerified = false,
             newBalance = currentBal,
-            amount = amount
+            amount = amount,
+            receiptId = receiptId,
+            modeAtSubmission = modeAtSubmission,
+            verificationSource = "manual_review"
         )
     }
 
@@ -378,15 +377,22 @@ class FirestoreAdminFallbackRepository(
             val amount = depSnap.getDouble("amount") ?: 0.0
             val provider = depSnap.getString("provider").orEmpty()
             val trxId = depSnap.getString("trxId").orEmpty()
+            val receiptId = depSnap.getString("receiptId").orEmpty().ifBlank { "RCP-${requestId.take(8).uppercase()}" }
+            val senderNumber = depSnap.getString("senderNumber").orEmpty()
+            val merchantNumber = depSnap.getString("merchantNumber").orEmpty()
+            val modeAtSubmission = depSnap.getString("modeAtSubmission").orEmpty().ifBlank { "manual" }
+            val resolvedNote = adminNote.trim().ifBlank { if (approve) "Approved by admin" else "Rejected by admin" }
             val wRef = db.collection("wallet_accounts").document(userId)
             val wSnap = if (approve) tx.get(wRef) else null
 
             tx.update(
                 depRef,
                 mapOf(
+                    "receiptId" to receiptId,
+                    "verificationSource" to "manual_admin",
                     "status" to if (approve) "approved" else "rejected",
                     "verifiedBy" to adminUid,
-                    "adminNote" to adminNote.trim(),
+                    "adminNote" to resolvedNote,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -410,20 +416,26 @@ class FirestoreAdminFallbackRepository(
                     ),
                     SetOptions.merge()
                 )
-                val txDoc = db.collection("wallet_transactions").document()
+                val txDoc = db.collection("wallet_transactions").document("dep_$requestId")
                 tx.set(
                     txDoc,
                     mapOf(
+                        "receiptId" to receiptId,
                         "userId" to userId,
                         "type" to "deposit",
                         "direction" to "credit",
                         "amount" to amount,
                         "provider" to provider,
                         "trxId" to trxId,
+                        "senderNumber" to senderNumber,
+                        "merchantNumber" to merchantNumber,
+                        "modeAtSubmission" to modeAtSubmission,
+                        "verificationSource" to "manual_admin",
                         "titleEn" to "Deposit Approved (${provider.uppercase()})",
                         "titleBn" to "ডিপোজিট অনুমোদিত",
                         "status" to "completed",
                         "refId" to requestId,
+                        "adminNote" to resolvedNote,
                         "balanceAfter" to nextTotal,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
@@ -495,12 +507,17 @@ class FirestoreAdminFallbackRepository(
         defaultDepositAmount: Double,
         minWithdraw: Double,
         maxWithdraw: Double,
-        providerNumbers: Map<String, String>
+        providerNumbers: Map<String, String>,
+        depositMode: String? = null,
+        methodEnabled: Map<String, Boolean>? = null
     ): Result<Unit> = runCatching {
         requireUid()
-        val payload = mapOf(
+        val resolvedMode = (depositMode ?: if (autoVerifyEnabled) "auto" else "manual").trim().lowercase()
+        val resolvedAuto = resolvedMode != "manual" && autoVerifyEnabled
+        val payload = mutableMapOf<String, Any>(
             "walletEnabled" to walletEnabled,
-            "autoVerifyEnabled" to autoVerifyEnabled,
+            "autoVerifyEnabled" to resolvedAuto,
+            "depositMode" to if (resolvedAuto) "auto" else "manual",
             "minDeposit" to minDeposit,
             "maxDeposit" to maxDeposit,
             "defaultDepositAmount" to defaultDepositAmount,
@@ -510,6 +527,9 @@ class FirestoreAdminFallbackRepository(
             "providerNumbers" to providerNumbers.mapValues { it.value.trim() },
             "updatedAt" to FieldValue.serverTimestamp()
         )
+        if (methodEnabled != null) {
+            payload["methodEnabled"] = methodEnabled
+        }
         val batch = db.batch()
         batch.set(db.collection("app_config").document("wallet_settings"), payload, SetOptions.merge())
         batch.set(
@@ -518,6 +538,25 @@ class FirestoreAdminFallbackRepository(
             SetOptions.merge()
         )
         batch.commit().await()
+    }
+
+    suspend fun saveLoginSliderSettings(settings: LoginSliderSettings): Result<Unit> = runCatching {
+        requireUid()
+        db.collection("app_config").document("login_slider_settings").set(
+            mapOf(
+                "enabled" to settings.enabled,
+                "showOnLogin" to settings.showOnLogin,
+                "showOnRegister" to settings.showOnRegister,
+                "autoPlay" to settings.autoPlay,
+                "intervalSeconds" to settings.intervalSeconds.coerceIn(2, 15),
+                "transitionEffect" to if (settings.transitionEffect == "fade") "fade" else "slide",
+                "swipeEnabled" to settings.swipeEnabled,
+                "showIndicators" to settings.showIndicators,
+                "infiniteLoop" to settings.infiniteLoop,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        ).await()
     }
 
     suspend fun addAutoPaymentRecord(
@@ -625,9 +664,24 @@ class FirestoreAdminFallbackRepository(
 
     suspend fun adminListUsers(): Result<List<AdminManagedUser>> = runCatching {
         requireUid()
-        val usersSnap = db.collection("users").get().await()
-        val rolesSnap = runCatching { db.collection("roles").get().await() }.getOrNull()
-        val adminsSnap = runCatching { db.collection("admins").get().await() }.getOrNull()
+        coroutineScope {
+            val usersDef = async { db.collection("users").limit(200).get().await() }
+            val rolesDef = async { runCatching { db.collection("roles").get().await() }.getOrNull() }
+            val adminsDef = async { runCatching { db.collection("admins").get().await() }.getOrNull() }
+
+            val usersSnap = usersDef.await()
+            val rolesSnap = rolesDef.await()
+            val adminsSnap = adminsDef.await()
+
+            buildListFromSnaps(usersSnap, rolesSnap, adminsSnap)
+        }
+    }
+
+    private fun buildListFromSnaps(
+        usersSnap: com.google.firebase.firestore.QuerySnapshot,
+        rolesSnap: com.google.firebase.firestore.QuerySnapshot?,
+        adminsSnap: com.google.firebase.firestore.QuerySnapshot?
+    ): List<AdminManagedUser> {
 
         val roleMap = mutableMapOf<String, String>()
         rolesSnap?.documents?.forEach { doc ->
@@ -677,7 +731,7 @@ class FirestoreAdminFallbackRepository(
                 )
             }
         }
-        list.sortedByDescending { it.createdAtMs }
+        return list.sortedByDescending { it.createdAtMs }
     }
 
     suspend fun adminSetUserStatus(targetUid: String, banned: Boolean): Result<String> = runCatching {
@@ -737,15 +791,37 @@ class FirestoreAdminFallbackRepository(
 
     suspend fun runFirebaseBackupSync(): Result<String> = runCatching {
         val uid = requireUid()
-        val usersCount = db.collection("users").get().await().size().toLong()
-        val subjectsCount = db.collection("subjects").get().await().size().toLong()
-        val sheetsCount = db.collection("quiz_sheets").get().await().size().toLong()
-        val questionsCount = runCatching { db.collection("questions").get().await().size().toLong() }.getOrDefault(0L)
-        val bannersCount = db.collection("banners").get().await().size().toLong()
-        val pendingDep = db.collection("deposit_requests").whereEqualTo("status", "pending").get().await().size().toLong()
-        val pendingWd = db.collection("withdrawal_requests").whereEqualTo("status", "pending").get().await().size().toLong()
-        val wallets = db.collection("wallet_accounts").get().await()
-        val totalBal = wallets.documents.sumOf { it.getDouble("totalBalance") ?: 0.0 }
+        val (
+            usersCount,
+            subjectsCount,
+            sheetsCount,
+            questionsCount,
+            bannersCount,
+            pendingDep,
+            pendingWd,
+            totalBal
+        ) = coroutineScope {
+            val uDef = async { db.collection("users").get().await().size().toLong() }
+            val sDef = async { db.collection("subjects").get().await().size().toLong() }
+            val qSheetsDef = async { db.collection("quiz_sheets").get().await().size().toLong() }
+            val qDef = async { runCatching { db.collection("questions").get().await().size().toLong() }.getOrDefault(0L) }
+            val bDef = async { db.collection("banners").get().await().size().toLong() }
+            val depDef = async { db.collection("deposit_requests").whereEqualTo("status", "pending").get().await().size().toLong() }
+            val wdDef = async { db.collection("withdrawal_requests").whereEqualTo("status", "pending").get().await().size().toLong() }
+            val wDef = async { db.collection("wallet_accounts").get().await() }
+            val bal = wDef.await().documents.sumOf { it.getDouble("totalBalance") ?: 0.0 }
+            listOf(
+                uDef.await(),
+                sDef.await(),
+                qSheetsDef.await(),
+                qDef.await(),
+                bDef.await(),
+                depDef.await(),
+                wdDef.await()
+            ) to bal
+        }.let { (counts, bal) ->
+            BackupCounts(counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], bal)
+        }
 
         val ref = db.collection("system_backups").document()
         ref.set(
@@ -766,6 +842,17 @@ class FirestoreAdminFallbackRepository(
         ).await()
         ref.id
     }
+
+    private data class BackupCounts(
+        val users: Long,
+        val subjects: Long,
+        val sheets: Long,
+        val questions: Long,
+        val banners: Long,
+        val pendingDep: Long,
+        val pendingWd: Long,
+        val totalBal: Double
+    )
 
     suspend fun adminUpdatePublicSettings(
         walletEnabled: Boolean,
@@ -830,7 +917,10 @@ class FirestoreAdminFallbackRepository(
         bodyBn: String,
         category: String,
         deepLink: String,
-        targetUids: List<String>
+        targetUids: List<String>,
+        targetAudience: String = "all",
+        targetUserId: String = "",
+        versionMs: Long = System.currentTimeMillis()
     ): Int {
         var delivered = 0
         targetUids.chunked(400).forEach { chunk ->
@@ -848,6 +938,7 @@ class FirestoreAdminFallbackRepository(
                     "category" to category,
                     "read" to false,
                     "archived" to false,
+                    "versionMs" to versionMs,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -864,11 +955,16 @@ class FirestoreAdminFallbackRepository(
                 mapOf(
                     "noticeId" to noticeId,
                     "title" to titleEn,
+                    "titleBn" to titleBn,
                     "body" to bodyEn,
+                    "bodyBn" to bodyBn,
                     "category" to category,
                     "deepLink" to deepLink,
+                    "targetAudience" to targetAudience,
+                    "targetUserId" to targetUserId,
                     "targetCount" to delivered,
-                    "pushedAtMs" to System.currentTimeMillis()
+                    "pushedAtMs" to versionMs,
+                    "versionMs" to versionMs
                 )
             ).await()
         }
@@ -915,6 +1011,7 @@ class FirestoreAdminFallbackRepository(
             "scheduledAtMs" to if (isScheduledFuture) scheduledAtMs else 0L,
             "sentAtMs" to if (isScheduledFuture) 0L else nowMs,
             "deliveredCount" to 0L,
+            "versionMs" to nowMs,
             "createdBy" to (auth.currentUser?.email ?: actorUid),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -931,12 +1028,16 @@ class FirestoreAdminFallbackRepository(
                 bodyBn = cleanBodyBn,
                 category = safeCat,
                 deepLink = safeLink,
-                targetUids = resolvedTargetUids
+                targetUids = resolvedTargetUids,
+                targetAudience = safeAudience,
+                targetUserId = resolvedSingleTargetUid,
+                versionMs = nowMs
             )
             noticeRef.update(
                 mapOf(
                     "deliveredCount" to delivered.toLong(),
                     "sentAtMs" to nowMs,
+                    "versionMs" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -955,7 +1056,8 @@ class FirestoreAdminFallbackRepository(
             targetUserId = resolvedSingleTargetUid,
             scheduledAtMs = if (isScheduledFuture) scheduledAtMs else 0L,
             sentAtMs = if (isScheduledFuture) 0L else nowMs,
-            deliveredCount = delivered.toLong()
+            deliveredCount = delivered.toLong(),
+            versionMs = nowMs
         )
     }
 
@@ -968,7 +1070,10 @@ class FirestoreAdminFallbackRepository(
         category: String = "announcements",
         deepLink: String = "",
         scheduledAtMs: Long = 0L,
-        forceSendNow: Boolean = false
+        forceSendNow: Boolean = false,
+        targetAudience: String? = null,
+        targetUserId: String? = null,
+        resendPush: Boolean = false
     ): Result<GlobalAnnouncement> = runCatching {
         requireUid()
         val ref = db.collection("notifications").document(notificationId)
@@ -976,8 +1081,14 @@ class FirestoreAdminFallbackRepository(
         require(existingSnap.exists()) { "Notification not found" }
 
         val existingStatus = existingSnap.getString("status") ?: "sent"
-        val safeAudience = existingSnap.getString("targetAudience") ?: "all"
-        val existingTargetUid = existingSnap.getString("targetUserId").orEmpty()
+        val safeAudience = when (targetAudience) {
+            "user" -> "user"
+            "all" -> "all"
+            else -> existingSnap.getString("targetAudience") ?: "all"
+        }
+        val rawTargetInput = targetUserId ?: existingSnap.getString("targetUserId").orEmpty()
+        val resolvedTargetUids = resolveTargetUids(safeAudience, rawTargetInput)
+        val resolvedSingleTargetUid = if (safeAudience == "user") resolvedTargetUids.firstOrNull().orEmpty() else ""
 
         val cleanTitleEn = titleEn.trim().take(140)
         val cleanTitleBn = titleBn.trim().ifBlank { cleanTitleEn }.take(140)
@@ -988,13 +1099,16 @@ class FirestoreAdminFallbackRepository(
         val nowMs = System.currentTimeMillis()
 
         val nextStatus = when {
-            forceSendNow -> "sent"
-            existingStatus == "sent" -> "sent"
+            forceSendNow || resendPush -> "sent"
             scheduledAtMs > nowMs + 2_000L -> "scheduled"
+            existingStatus == "sent" -> "sent"
             else -> "sent"
         }
         val nextScheduledAtMs = if (nextStatus == "scheduled") scheduledAtMs else 0L
-        val nextSentAtMs = if (nextStatus == "sent") (existingSnap.getLong("sentAtMs")?.takeIf { it > 0L } ?: nowMs) else 0L
+        val nextSentAtMs = if (nextStatus == "sent") {
+            if (forceSendNow || resendPush) nowMs
+            else existingSnap.getLong("sentAtMs")?.takeIf { it > 0L } ?: nowMs
+        } else 0L
 
         ref.update(
             mapOf(
@@ -1004,16 +1118,18 @@ class FirestoreAdminFallbackRepository(
                 "bodyBn" to cleanBodyBn,
                 "category" to safeCat,
                 "deepLink" to safeLink,
+                "targetAudience" to safeAudience,
+                "targetUserId" to resolvedSingleTargetUid,
                 "status" to nextStatus,
                 "scheduledAtMs" to nextScheduledAtMs,
                 "sentAtMs" to nextSentAtMs,
+                "versionMs" to nowMs,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
 
         var delivered = (existingSnap.getLong("deliveredCount") ?: 0L).toInt()
         if (nextStatus == "sent") {
-            val uids = resolveTargetUids(safeAudience, existingTargetUid)
             delivered = fanOutNotificationToUsers(
                 noticeId = notificationId,
                 titleEn = cleanTitleEn,
@@ -1022,7 +1138,10 @@ class FirestoreAdminFallbackRepository(
                 bodyBn = cleanBodyBn,
                 category = safeCat,
                 deepLink = safeLink,
-                targetUids = uids
+                targetUids = resolvedTargetUids,
+                targetAudience = safeAudience,
+                targetUserId = resolvedSingleTargetUid,
+                versionMs = nowMs
             )
             ref.update("deliveredCount", delivered.toLong()).await()
         }
@@ -1037,10 +1156,11 @@ class FirestoreAdminFallbackRepository(
             deepLink = safeLink.ifBlank { null },
             status = nextStatus,
             targetAudience = safeAudience,
-            targetUserId = existingTargetUid,
+            targetUserId = resolvedSingleTargetUid,
             scheduledAtMs = nextScheduledAtMs,
             sentAtMs = nextSentAtMs,
-            deliveredCount = delivered.toLong()
+            deliveredCount = delivered.toLong(),
+            versionMs = nowMs
         )
     }
 
@@ -1100,7 +1220,10 @@ class FirestoreAdminFallbackRepository(
                     bodyBn = notice.bodyBn,
                     category = notice.category,
                     deepLink = notice.deepLink.orEmpty(),
-                    targetUids = targetUids
+                    targetUids = targetUids,
+                    targetAudience = notice.targetAudience,
+                    targetUserId = notice.targetUserId.orEmpty(),
+                    versionMs = nowMs
                 )
             } else {
                 0
@@ -1109,6 +1232,7 @@ class FirestoreAdminFallbackRepository(
                 mapOf(
                     "status" to "sent",
                     "sentAtMs" to nowMs,
+                    "versionMs" to nowMs,
                     "deliveredCount" to delivered.toLong(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1117,6 +1241,7 @@ class FirestoreAdminFallbackRepository(
                 id = doc.id,
                 status = "sent",
                 sentAtMs = nowMs,
+                versionMs = nowMs,
                 deliveredCount = delivered.toLong()
             )
         }
@@ -1139,6 +1264,115 @@ class FirestoreAdminFallbackRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ),
             SetOptions.merge()
+        ).await()
+    }
+
+    suspend fun saveBrandingConfig(
+        branding: com.example.data.model.BrandingConfig
+    ): Result<Unit> = runCatching {
+        requireUid()
+        db.collection("app_config").document("branding").set(
+            mapOf(
+                "brandName" to branding.brandName.trim().take(120),
+                "appDisplayName" to branding.appDisplayName.trim().take(120),
+                "logoUrl" to branding.logoUrl.trim().take(1000),
+                "ownerName" to branding.ownerName.trim().take(120),
+                "organizationName" to branding.organizationName.trim().take(160),
+                "address" to branding.address.trim().take(240),
+                "contactPhone" to branding.contactPhone.trim().take(40),
+                "contactEmail" to branding.contactEmail.trim().take(160),
+                "websiteUrl" to branding.websiteUrl.trim().take(400),
+                "supportUrl" to branding.supportUrl.trim().take(400),
+                "termsUrl" to branding.termsUrl.trim().take(400),
+                "privacyUrl" to branding.privacyUrl.trim().take(400),
+                "reportHeader" to branding.reportHeader.trim().take(240),
+                "reportFooter" to branding.reportFooter.trim().take(240),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        ).await()
+    }
+
+    suspend fun saveFeatureFlagsConfig(
+        flags: com.example.data.model.FeatureFlagsConfig
+    ): Result<Unit> = runCatching {
+        requireUid()
+        val batch = db.batch()
+        batch.set(
+            db.collection("app_config").document("feature_flags"),
+            mapOf(
+                "maintenanceMode" to flags.maintenanceMode,
+                "maintenanceMessageEn" to flags.maintenanceMessageEn.trim().take(400),
+                "maintenanceMessageBn" to flags.maintenanceMessageBn.trim().take(400),
+                "slidersEnabled" to flags.slidersEnabled,
+                "aiEnabled" to flags.aiEnabled,
+                "leaderboardEnabled" to flags.leaderboardEnabled,
+                "rewardsEnabled" to flags.rewardsEnabled,
+                "walletEnabled" to flags.walletEnabled,
+                "savedQuestionsEnabled" to flags.savedQuestionsEnabled,
+                "achievementsEnabled" to flags.achievementsEnabled,
+                "manualPaymentEnabled" to flags.manualPaymentEnabled,
+                "autoPaymentEnabled" to flags.autoPaymentEnabled,
+                "screenProtectionDefault" to flags.screenProtectionDefault,
+                "watermarkDefault" to flags.watermarkDefault,
+                "reportDownloadDefault" to flags.reportDownloadDefault,
+                "requirePhoneOnRegister" to flags.requirePhoneOnRegister,
+                "defaultLanguage" to if (flags.defaultLanguage == "bn") "bn" else "en",
+                "minVersionCode" to flags.minVersionCode.coerceAtLeast(1L),
+                "latestVersionCode" to flags.latestVersionCode.coerceAtLeast(1L),
+                "forceUpdate" to flags.forceUpdate,
+                "updateMessageEn" to flags.updateMessageEn.trim().take(400),
+                "updateMessageBn" to flags.updateMessageBn.trim().take(400),
+                "updateUrl" to flags.updateUrl.trim().take(500),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        )
+        batch.set(
+            db.collection("app_config").document("public_settings"),
+            mapOf(
+                "maintenanceMode" to flags.maintenanceMode,
+                "sliderEnabled" to flags.slidersEnabled,
+                "leaderboardEnabled" to flags.leaderboardEnabled,
+                "rewardsEnabled" to flags.rewardsEnabled,
+                "walletEnabled" to flags.walletEnabled,
+                "requirePhoneOnRegister" to flags.requirePhoneOnRegister,
+                "defaultLanguage" to if (flags.defaultLanguage == "bn") "bn" else "en",
+                "minVersionCode" to flags.minVersionCode.coerceAtLeast(1L),
+                "latestVersionCode" to flags.latestVersionCode.coerceAtLeast(1L),
+                "forceUpdate" to flags.forceUpdate,
+                "updateMessageEn" to flags.updateMessageEn.trim().take(400),
+                "updateMessageBn" to flags.updateMessageBn.trim().take(400),
+                "updateUrl" to flags.updateUrl.trim().take(500),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        )
+        batch.set(
+            db.collection("app_config").document("wallet_settings"),
+            mapOf(
+                "walletEnabled" to flags.walletEnabled,
+                "manualPaymentEnabled" to flags.manualPaymentEnabled,
+                "autoPaymentEnabled" to flags.autoPaymentEnabled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            SetOptions.merge()
+        )
+        batch.commit().await()
+    }
+
+    suspend fun moderateLeaderboardResult(
+        resultId: String,
+        suspended: Boolean,
+        reason: String
+    ): Result<Unit> = runCatching {
+        requireUid()
+        db.collection("quiz_results").document(resultId).update(
+            mapOf(
+                "leaderboardSuspended" to suspended,
+                "moderationReason" to reason.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
         ).await()
     }
 }

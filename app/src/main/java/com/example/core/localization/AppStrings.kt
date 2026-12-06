@@ -56,6 +56,17 @@ fun formatBdtPrice(amountBdt: Double, lang: AppLanguage): String {
     }
 }
 
+fun localizedOptionLabel(canonicalKey: String, lang: AppLanguage): String {
+    if (lang != AppLanguage.BANGLA) return canonicalKey.uppercase()
+    return when (canonicalKey.uppercase()) {
+        "A" -> "ক"
+        "B" -> "খ"
+        "C" -> "গ"
+        "D" -> "ঘ"
+        else -> canonicalKey.uppercase()
+    }
+}
+
 interface AppStrings {
     val appName: String
     val tagline: String
@@ -469,7 +480,6 @@ interface AppStrings {
     val fcmTokenLabel: String
     val webPushVapidLabel: String
     val registeredDevicesLabel: String
-    val testPushBtn: String
     val refreshTokenBtn: String
     val copyTokenBtn: String
     val pushAutoDispatchLabel: String
@@ -482,6 +492,163 @@ interface AppStrings {
     val pushPermissionGrantedLabel: String
     val pushPermissionDeniedLabel: String
     val pushChannelActiveDesc: String
+    val resendPushBtn: String
+    val openNotificationSettingsBtn: String
+    val livePushAlertBadge: String
+    val openBtn: String
+    val dismissBtn: String
+    val homeEnablePushTitle: String
+    val homeEnablePushSubtitle: String
+    val adminOperationsTab: String
+    val draftQuestionsTitle: String
+    val pendingResultsTitle: String
+    val liveSessionsTitle: String
+    val auditLogsTitle: String
+    val addQuestionBtn: String
+    val editSheetBtn: String
+    val deleteSheetBtn: String
+    val publishResultBtn: String
+    val finalizeSessionBtn: String
+    val noInternetTitle: String
+    val noInternetBody: String
+    val checkWifiMobileDataHint: String
+    val retryConnectionBtn: String
+    val openInternetSettingsBtn: String
+    val depositModeLabel: String
+    val autoModeLabel: String
+    val manualModeLabel: String
+    val autoVerifyActiveHint: String
+    val manualVerifyActiveHint: String
+    val receiptDetailTitle: String
+    val receiptIdLabel: String
+    val verificationModeLabel: String
+    val verificationSourceLabel: String
+    val merchantAccountLabel: String
+    val senderNumberLabel: String
+    val adminNoteLabel: String
+    val methodDisabledMsg: String
+    val tapForReceiptHint: String
+    val enabledMethodsLabel: String
+    val connectedSignalLabel: String
+    val disconnectedSignalLabel: String
+    val latencyLabel: String
+    val testAndSaveBtn: String
+    val loginSliderSettingsTitle: String
+    val enableAuthSliderLabel: String
+    val showOnLoginLabel: String
+    val showOnRegisterLabel: String
+    val autoPlaySliderLabel: String
+    val sliderIntervalLabel: String
+    val transitionEffectLabel: String
+    val swipeEnabledLabel: String
+    val showIndicatorsLabel: String
+    val infiniteLoopLabel: String
+    val wrongOnlyFilterLabel: String
+    // V8 Master Spec additions
+    val orangePinkTheme: String
+    val drawerMenuDesc: String
+    val myQuizzesTitle: String
+    val savedQuestionsTitle: String
+    val achievementsTitle: String
+    val contactUsTitle: String
+    val streakDaysLabel: String
+    val unlockedPacksSection: String
+    val inProgressSessionsSection: String
+    val completedAttemptsSection: String
+    val bookmarkQuestionLabel: String
+    val removeBookmarkLabel: String
+    val perQuestionTimerLabel: String
+    val confirmLockActionBtn: String
+    val backwardNavDisabledNotice: String
+    val screenProtectionActiveNote: String
+    val screenProtectionDisclosure: String
+    val dynamicWatermarkLabel: String
+    val generationModeLabel: String
+    val generationModeCommon: String
+    val generationModePersonalized: String
+    val paymentsComingSoonTitle: String
+    val paymentsUnavailableNotice: String
+    val leaderboardScopeGlobal: String
+    val leaderboardScopeWeekly: String
+    val leaderboardScopeMonthly: String
+    val leaderboardScopeCategory: String
+    val leaderboardScopeSheet: String
+    val leaderboardSuspendedNotice: String
+    val verificationCodeLabel: String
+    val attemptNumberLabel: String
+    val reportDownloadBlockedNotice: String
+    val updateAvailableTitle: String
+    val forceUpdateTitle: String
+    val updateNowBtn: String
+    val laterBtn: String
+    val phoneRequiredError: String
+    val adminCategoriesBankTab: String
+    val adminLookupModerationTab: String
+    val adminBrandingFlagsTab: String
+    val adminReportsDiagnosticsTab: String
+    val csvBulkImportTitle: String
+    val importCsvBtn: String
+    val lookupByCodeOrIdHint: String
+    val searchLookupBtn: String
+    val suspendLeaderboardBtn: String
+    val restoreLeaderboardBtn: String
+    val brandingSettingsTitle: String
+    val featureFlagsTitle: String
+    val diagnosticsHealthTitle: String
+    val runDiagnosticsBtn: String
+    val exportCsvReportBtn: String
+    val ownerContactLabel: String
+    val organizationNameLabel: String
+    val websiteLabel: String
+    val copyUidMsg: String
+    val aiExplainBtn: String
+    val explainingWithAiLabel: String
+    val wsTransportLabel: String
+    // Gemini Live & AI Settings + Question Config + Honest Payment labels
+    val geminiLiveSettingsTitle: String
+    val geminiLiveSettingsSubtitle: String
+    val openGeminiLiveSettingsBtn: String
+    val restApiStatusLabel: String
+    val liveWsStatusLabel: String
+    val handshakeRttLabel: String
+    val geminiTextRttLabel: String
+    val wsConnectBtn: String
+    val wsDisconnectBtn: String
+    val wsPingCheckBtn: String
+    val wsTextTestBtn: String
+    val wsReconnectBtn: String
+    val saveAndValidateKeyBtn: String
+    val clearKeyBtn: String
+    val getGeminiKeyBtn: String
+    val copyDiagnosticsBtn: String
+    val liveModelLabel: String
+    val restModelLabel: String
+    val diagnosticsPanelTitle: String
+    val confirmClearKeyTitle: String
+    val confirmClearKeyBody: String
+    val questionConfigTitle: String
+    val questionConfigSubtitle: String
+    val openQuestionConfigBtn: String
+    val questionCountSliderLabel: String
+    val enablePerQuestionTimerLabel: String
+    val perQuestionTimeLabel: String
+    val customSecondsLabel: String
+    val calculatedDurationLabel: String
+    val customTotalDurationLabel: String
+    val autoAdvanceTimeoutLabel: String
+    val markTimeoutSkippedLabel: String
+    val allowBackNavConfigLabel: String
+    val randomizeOrderLabel: String
+    val randomizeOptionsLabel: String
+    val marksPerQuestionLabel: String
+    val negativeMarksInputLabel: String
+    val passPercentageLabel: String
+    val delayedResultLabel: String
+    val certificateEnabledLabel: String
+    val applyConfigBtn: String
+    val resetDefaultsBtn: String
+    val gatewayNotConfiguredLabel: String
+    val gatewayNotConfiguredNotice: String
 }
 
 object EnglishStrings : AppStrings {
@@ -586,7 +753,7 @@ object EnglishStrings : AppStrings {
     override val enablePushBanner = "Stay informed about upcoming exams and published results."
     override val enablePushBtn = "Enable Push Alerts"
     override val walletTitle = "Rewards & Ledger"
-    override val walletNotice = "Optional sponsor-funded educational incentives only. No paid quiz entry or wagering."
+    override val walletNotice = "Verified bKash, Nagad, Rocket & Upay wallet transactions, coupons, and educational incentives. No gambling or wagering."
     override val redeemCoupon = "Redeem Access Coupon"
     override val couponCodeHint = "Enter coupon code"
     override val profileTitle = "Profile & Account"
@@ -668,7 +835,7 @@ object EnglishStrings : AppStrings {
     override val errPasswordWeak = "Password must be at least 8 characters and include letters and numbers."
     override val errPasswordMismatch = "Passwords do not match."
     override val errTermsRequired = "You must agree to the Terms & Conditions and Privacy Policy."
-    override val errWrongCredentials = "Incorrect email or password. Please check and try again."
+    override val errWrongCredentials = "Incorrect email or password. If you haven't registered yet or signed up with Google/GitHub, tap Register or Forgot Password."
     override val errEmailInUse = "An account with this email address already exists."
     override val errUserDisabled = "This account has been disabled. Contact Support for assistance."
     override val errTooManyRequests = "Too many attempts. Please wait a moment and try again."
@@ -684,8 +851,8 @@ object EnglishStrings : AppStrings {
     override val unlockPackBtn = "Unlock Pack"
     override val unlockWithCoupon = "Redeem Pack Coupon"
     override val unlockWithPoints = "Unlock with Learning Points"
-    override val gatewayStatusTitle = "Payment Gateway: Not Configured"
-    override val gatewayStatusBody = "Live Taka (৳) checkout via bKash, Nagad, SSLCommerz, or Google Play Billing requires merchant onboarding, adult/business verification, and backend webhook secrets. Until connected, paid educational packs can be unlocked via Admin-issued Coupons, Approved Access, or eligible Learning Points."
+    override val gatewayStatusTitle = "Wallet Checkout & Access"
+    override val gatewayStatusBody = "Wallet checkout is currently paused by Admin or requires Wallet Add Money (bKash, Nagad, Rocket, Upay). You can also unlock paid educational packs using Admin-issued Coupons or eligible Learning Points."
     override val agreeRulesCheckbox = "I understand the exam rules, duration, and answer lock policy."
     override val continueLearningTitle = "Continue Learning"
     override val resumeBtn = "Resume"
@@ -703,7 +870,7 @@ object EnglishStrings : AppStrings {
     override val changePasswordBtn = "Send Password Reset Email"
     override val changePasswordSentMsg = "Password reset instructions sent to your email."
     override val aboutLicensesBtn = "About & Open-Source Licenses"
-    override val aboutLicensesBody = "Online Quiz v2.0 — Native Kotlin & Jetpack Compose bilingual assessment platform backed by Firebase Cloud Functions & Firestore. Strictly educational (no cash deposits, withdrawals, or quiz wagering)."
+    override val aboutLicensesBody = "Online Quiz v2.0 — Native Kotlin & Jetpack Compose bilingual assessment platform backed by Firebase Cloud Functions, Firestore, FCM push, and verified Taka (৳) Wallet management."
     override val connectedProvidersLabel = "Connected Sign-In Methods"
     override val memberSinceLabel = "Member Since"
     override val certificatesEarnedLabel = "Certificates"
@@ -895,7 +1062,6 @@ object EnglishStrings : AppStrings {
     override val fcmTokenLabel = "Device FCM Token"
     override val webPushVapidLabel = "Web Push Certificate (VAPID Key)"
     override val registeredDevicesLabel = "Registered FCM Devices"
-    override val testPushBtn = "Test Push"
     override val refreshTokenBtn = "Refresh Token"
     override val copyTokenBtn = "Copy Token"
     override val pushAutoDispatchLabel = "Auto-Dispatch Scheduled Push"
@@ -908,6 +1074,161 @@ object EnglishStrings : AppStrings {
     override val pushPermissionGrantedLabel = "Android Push Permission Granted"
     override val pushPermissionDeniedLabel = "Push Permission Required"
     override val pushChannelActiveDesc = "Real-time notifications deliver directly to this phone."
+    override val resendPushBtn = "Resend Push"
+    override val openNotificationSettingsBtn = "OS Notification Settings"
+    override val livePushAlertBadge = "Live Alert"
+    override val openBtn = "Open"
+    override val dismissBtn = "Dismiss"
+    override val homeEnablePushTitle = "Enable Instant Push Alerts"
+    override val homeEnablePushSubtitle = "Receive exam reminders, results & admin notices directly on your phone."
+    override val adminOperationsTab = "Operations & Logs"
+    override val draftQuestionsTitle = "AI Draft Questions Queue"
+    override val pendingResultsTitle = "Pending Result Release"
+    override val liveSessionsTitle = "Active Quiz Sessions"
+    override val auditLogsTitle = "Admin Audit Logs"
+    override val addQuestionBtn = "Add Question"
+    override val editSheetBtn = "Edit Sheet"
+    override val deleteSheetBtn = "Delete Sheet"
+    override val publishResultBtn = "Publish Result"
+    override val finalizeSessionBtn = "Finalize Expired"
+    override val noInternetTitle = "No Internet Connection"
+    override val noInternetBody = "Online Quiz requires an active internet connection to sync exams, wallets, and live notifications."
+    override val checkWifiMobileDataHint = "Turn on Wi-Fi or Mobile Data and tap Retry."
+    override val retryConnectionBtn = "Retry Connection"
+    override val openInternetSettingsBtn = "Wi-Fi & Internet Settings"
+    override val depositModeLabel = "Verification Mode"
+    override val autoModeLabel = "DB Record Match (Manual)"
+    override val manualModeLabel = "Manual Review"
+    override val autoVerifyActiveHint = "Admin Review / DB Record Match — live merchant webhook gateway is not configured."
+    override val manualVerifyActiveHint = "Manual verification mode — Admin reviews your TrxID in Firebase Database."
+    override val receiptDetailTitle = "Payment Receipt"
+    override val receiptIdLabel = "Receipt ID"
+    override val verificationModeLabel = "Verification Mode"
+    override val verificationSourceLabel = "Verified By"
+    override val merchantAccountLabel = "Merchant / Agent Account"
+    override val senderNumberLabel = "Sender Account"
+    override val adminNoteLabel = "Admin Note"
+    override val methodDisabledMsg = "This payment method is currently disabled by Admin."
+    override val tapForReceiptHint = "Tap any item for full receipt"
+    override val enabledMethodsLabel = "Enabled Payment Methods"
+    override val connectedSignalLabel = "Connected"
+    override val disconnectedSignalLabel = "Disconnected / Error"
+    override val latencyLabel = "Latency"
+    override val testAndSaveBtn = "Save & Test Signal"
+    override val loginSliderSettingsTitle = "Login & Register Slider Settings"
+    override val enableAuthSliderLabel = "Enable Auth Screen Slider"
+    override val showOnLoginLabel = "Show on Login Screen"
+    override val showOnRegisterLabel = "Show on Register Screen"
+    override val autoPlaySliderLabel = "Auto-Play Slides"
+    override val sliderIntervalLabel = "Slide Interval (seconds)"
+    override val transitionEffectLabel = "Transition Effect"
+    override val swipeEnabledLabel = "Allow User Swipe"
+    override val showIndicatorsLabel = "Show Dot Indicators"
+    override val infiniteLoopLabel = "Infinite Loop"
+    override val wrongOnlyFilterLabel = "Wrong Only"
+    override val orangePinkTheme = "Orange-Pink Modern"
+    override val drawerMenuDesc = "Open navigation menu"
+    override val myQuizzesTitle = "My Quizzes & Attempts"
+    override val savedQuestionsTitle = "Saved Questions"
+    override val achievementsTitle = "Achievements & Streaks"
+    override val contactUsTitle = "Contact Us & About"
+    override val streakDaysLabel = "Day Streak"
+    override val unlockedPacksSection = "Unlocked Packs"
+    override val inProgressSessionsSection = "In-Progress Exams"
+    override val completedAttemptsSection = "Completed Attempts"
+    override val bookmarkQuestionLabel = "Save Question"
+    override val removeBookmarkLabel = "Saved"
+    override val perQuestionTimerLabel = "Question Time"
+    override val confirmLockActionBtn = "Confirm & Lock Answer"
+    override val backwardNavDisabledNotice = "Backward question navigation is disabled for this exam."
+    override val screenProtectionActiveNote = "Screen capture protection enabled (FLAG_SECURE)"
+    override val screenProtectionDisclosure = "Screen recording & screenshots are restricted by Android FLAG_SECURE where supported by your device."
+    override val dynamicWatermarkLabel = "Exam Watermark"
+    override val generationModeLabel = "Paper Mode"
+    override val generationModeCommon = "Common Sheet"
+    override val generationModePersonalized = "Unique / Shuffled Sheet"
+    override val paymentsComingSoonTitle = "Coming Soon"
+    override val paymentsUnavailableNotice = "Payments are temporarily unavailable. You can still access free quizzes and admin-issued coupons."
+    override val leaderboardScopeGlobal = "Global"
+    override val leaderboardScopeWeekly = "Weekly"
+    override val leaderboardScopeMonthly = "Monthly"
+    override val leaderboardScopeCategory = "Subject"
+    override val leaderboardScopeSheet = "Sheet"
+    override val leaderboardSuspendedNotice = "Removed from public leaderboard by moderation."
+    override val verificationCodeLabel = "Verify Code"
+    override val attemptNumberLabel = "Attempt"
+    override val reportDownloadBlockedNotice = "Report download/print is disabled for this quiz sheet until released by Admin."
+    override val updateAvailableTitle = "App Update Available"
+    override val forceUpdateTitle = "Update Required"
+    override val updateNowBtn = "Update Now"
+    override val laterBtn = "Later"
+    override val phoneRequiredError = "Phone number is required by administrator policy."
+    override val adminCategoriesBankTab = "Categories & Bank"
+    override val adminLookupModerationTab = "Lookup & Moderation"
+    override val adminBrandingFlagsTab = "Branding & Flags"
+    override val adminReportsDiagnosticsTab = "Reports & Health"
+    override val csvBulkImportTitle = "CSV / Bulk Question Import"
+    override val importCsvBtn = "Import Parsed Questions"
+    override val lookupByCodeOrIdHint = "Enter Sheet Code, UID, Session ID, or Result ID..."
+    override val searchLookupBtn = "Lookup"
+    override val suspendLeaderboardBtn = "Suspend Rank"
+    override val restoreLeaderboardBtn = "Restore Rank"
+    override val brandingSettingsTitle = "Brand & Contact Identity"
+    override val featureFlagsTitle = "Feature Flags & Rollout"
+    override val diagnosticsHealthTitle = "Data Health & Diagnostics"
+    override val runDiagnosticsBtn = "Run Health Check"
+    override val exportCsvReportBtn = "Export / Share CSV Report"
+    override val ownerContactLabel = "Owner / Instructor"
+    override val organizationNameLabel = "Organization / Academy"
+    override val websiteLabel = "Official Website"
+    override val copyUidMsg = "UID copied"
+    override val aiExplainBtn = "Explain with Gemini AI"
+    override val explainingWithAiLabel = "Explaining via Gemini WebSocket..."
+    override val wsTransportLabel = "WebSocket Live"
+    override val geminiLiveSettingsTitle = "Gemini Live & AI Settings"
+    override val geminiLiveSettingsSubtitle = "Manage Android Keystore API keys, REST vs Bidi Live WebSocket state, handshake ping, text test, and sanitized diagnostics."
+    override val openGeminiLiveSettingsBtn = "Gemini Live & AI Settings"
+    override val restApiStatusLabel = "REST API Status"
+    override val liveWsStatusLabel = "Live WebSocket State"
+    override val handshakeRttLabel = "WS Handshake / Setup Ping"
+    override val geminiTextRttLabel = "Gemini Text Turn RTT"
+    override val wsConnectBtn = "Connect Live WS"
+    override val wsDisconnectBtn = "Disconnect"
+    override val wsPingCheckBtn = "WS Ping / Setup Check"
+    override val wsTextTestBtn = "Run Text Test"
+    override val wsReconnectBtn = "Reconnect"
+    override val saveAndValidateKeyBtn = "Save & Validate Key"
+    override val clearKeyBtn = "Clear Stored Key"
+    override val getGeminiKeyBtn = "Get Gemini API Key"
+    override val copyDiagnosticsBtn = "Copy Diagnostics"
+    override val liveModelLabel = "Live WebSocket Model"
+    override val restModelLabel = "REST Fallback Model"
+    override val diagnosticsPanelTitle = "Sanitized Diagnostics"
+    override val confirmClearKeyTitle = "Clear Gemini API Key?"
+    override val confirmClearKeyBody = "Removes the encrypted key from Android Keystore on this device and disconnects the active WebSocket."
+    override val questionConfigTitle = "Question Configuration"
+    override val questionConfigSubtitle = "Configure question count (1–10), per-question timers, back-navigation, answer policy, shuffling, and grading."
+    override val openQuestionConfigBtn = "Question Configuration"
+    override val questionCountSliderLabel = "Question Count (1–10)"
+    override val enablePerQuestionTimerLabel = "Enable Per-Question Timer"
+    override val perQuestionTimeLabel = "Time per Question"
+    override val customSecondsLabel = "Custom Seconds (5–300s)"
+    override val calculatedDurationLabel = "Auto-Calculated Total Duration"
+    override val customTotalDurationLabel = "Optional Total Cap (seconds, blank = auto)"
+    override val autoAdvanceTimeoutLabel = "Auto-Advance on Question Timeout"
+    override val markTimeoutSkippedLabel = "Mark Timed-Out Unanswered as Skipped"
+    override val allowBackNavConfigLabel = "Allow Going Back to Previous Questions"
+    override val randomizeOrderLabel = "Randomize Question Order (SecureRandom)"
+    override val randomizeOptionsLabel = "Randomize A/B/C/D Options per Session"
+    override val marksPerQuestionLabel = "Marks per Question"
+    override val negativeMarksInputLabel = "Negative Marks per Wrong Answer"
+    override val passPercentageLabel = "Pass Percentage (%)"
+    override val delayedResultLabel = "Delayed Result Release"
+    override val certificateEnabledLabel = "Enable Certificate on Pass"
+    override val applyConfigBtn = "Apply Question Config"
+    override val resetDefaultsBtn = "Reset Defaults"
+    override val gatewayNotConfiguredLabel = "Gateway Not Configured"
+    override val gatewayNotConfiguredNotice = "Live bKash/Nagad/Rocket/Upay auto-gateway webhook is not configured. Deposits are queued in Firebase Database for Manual Admin Verification."
 }
 
 object BanglaStrings : AppStrings {
@@ -1012,7 +1333,7 @@ object BanglaStrings : AppStrings {
     override val enablePushBanner = "আসন্ন পরীক্ষা ও প্রকাশিত ফলাফলের তাৎক্ষণিক তথ্য পান।"
     override val enablePushBtn = "পুশ নোটিফিকেশন চালু করুন"
     override val walletTitle = "রিওয়ার্ডস ও লেজার"
-    override val walletNotice = "শুধুমাত্র স্পনসর/প্ল্যাটফর্ম অর্থায়িত শিক্ষাগত প্রণোদনা। কোনো এন্ট্রি ফি বা বাজি নেই।"
+    override val walletNotice = "যাচাইকৃত বিকাশ, নগদ, রকেট ও উপায় ওয়ালেট লেনদেন, কুপন এবং শিক্ষাগত পুরস্কার। কোনো জুয়া বা বাজি নেই।"
     override val redeemCoupon = "কুপন রিডিম করুন"
     override val couponCodeHint = "কুপন কোড লিখুন"
     override val profileTitle = "প্রোফাইল ও অ্যাকাউন্ট"
@@ -1094,7 +1415,7 @@ object BanglaStrings : AppStrings {
     override val errPasswordWeak = "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে এবং অক্ষর ও সংখ্যা থাকতে হবে।"
     override val errPasswordMismatch = "পাসওয়ার্ড দুটি মিলছে না।"
     override val errTermsRequired = "রেজিস্ট্রেশন করতে শর্তাবলী ও গোপনীয়তা নীতিতে সম্মত হতে হবে।"
-    override val errWrongCredentials = "ইমেইল বা পাসওয়ার্ড সঠিক নয়। অনুগ্রহ করে আবার চেষ্টা করুন।"
+    override val errWrongCredentials = "ইমেইল বা পাসওয়ার্ড সঠিক নয়। নতুন অ্যাকাউন্ট করতে Register অথবা Google/GitHub দিয়ে সাইন ইন করে থাকলে Forgot Password চাপুন।"
     override val errEmailInUse = "এই ইমেইল ঠিকানায় ইতিমধ্যে একটি অ্যাকাউন্ট রয়েছে।"
     override val errUserDisabled = "এই অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে। সহায়তার জন্য সাপোর্টে যোগাযোগ করুন।"
     override val errTooManyRequests = "অনেকবার চেষ্টা করা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।"
@@ -1110,8 +1431,8 @@ object BanglaStrings : AppStrings {
     override val unlockPackBtn = "প্যাক আনলক করুন"
     override val unlockWithCoupon = "কুপন কোড দিয়ে আনলক"
     override val unlockWithPoints = "লার্নিং পয়েন্ট দিয়ে আনলক"
-    override val gatewayStatusTitle = "পেমেন্ট গেটওয়ে: কনফিগার করা হয়নি"
-    override val gatewayStatusBody = "বিকাশ, নগদ, SSLCommerz বা Google Play Billing-এর মাধ্যমে সরাসরি টাকা (৳) পেমেন্ট চালু করতে মার্চেন্ট অনুমোদন, আইনি নথি ও সার্ভার সিক্রেট প্রয়োজন। গেটওয়ে যুক্ত না হওয়া পর্যন্ত অ্যাডমিন কুপন, অনুমোদিত অ্যাক্সেস বা যোগ্য লার্নিং পয়েন্টের মাধ্যমে পেইড প্যাক আনলক করা যাবে।"
+    override val gatewayStatusTitle = "ওয়ালেট পেমেন্ট ও অ্যাক্সেস"
+    override val gatewayStatusBody = "ওয়ালেট পেমেন্ট সাময়িকভাবে অ্যাডমিন দ্বারা বন্ধ আছে অথবা বিকাশ, নগদ, রকেট ও উপায় ওয়ালেটের মাধ্যমে ব্যালেন্স যোগ করতে হবে। পাশাপাশি অ্যাডমিন কুপন বা লার্নিং পয়েন্ট দিয়েও পেইড প্যাক আনলক করা যাবে।"
     override val agreeRulesCheckbox = "আমি পরীক্ষার নিয়মাবলী, সময়সীমা ও উত্তর লক নীতি বুঝতে পেরেছি।"
     override val continueLearningTitle = "শেখা চালিয়ে যান"
     override val resumeBtn = "পুনরায় শুরু"
@@ -1129,7 +1450,7 @@ object BanglaStrings : AppStrings {
     override val changePasswordBtn = "পাসওয়ার্ড রিসেট ইমেইল পাঠান"
     override val changePasswordSentMsg = "আপনার ইমেইলে পাসওয়ার্ড রিসেটের নির্দেশনা পাঠানো হয়েছে।"
     override val aboutLicensesBtn = "অ্যাপ পরিচিতি ও লাইসেন্স"
-    override val aboutLicensesBody = "অনলাইন কুইজ v2.0 — Kotlin ও Jetpack Compose-এ নির্মিত দ্বিভাষিক শিক্ষা মূল্যায়ন প্ল্যাটফর্ম। এটি সম্পূর্ণ শিক্ষামূলক (কোনো নগদ ডিপোজিট, উত্তোলন বা কুইজে বাজি নেই)।"
+    override val aboutLicensesBody = "অনলাইন কুইজ v2.0 — Kotlin ও Jetpack Compose-এ নির্মিত দ্বিভাষিক শিক্ষা মূল্যায়ন প্ল্যাটফর্ম, Firebase Cloud Functions, Firestore, FCM পুশ এবং যাচাইকৃত টাকা (৳) ওয়ালেট সিস্টেম দ্বারা চালিত।"
     override val connectedProvidersLabel = "সংযুক্ত সাইন-ইন পদ্ধতি"
     override val memberSinceLabel = "সদস্য হয়েছেন"
     override val certificatesEarnedLabel = "সার্টিফিকেট"
@@ -1321,7 +1642,6 @@ object BanglaStrings : AppStrings {
     override val fcmTokenLabel = "ডিভাইস FCM টোকেন"
     override val webPushVapidLabel = "ওয়েব পুশ সার্টিফিকেট (VAPID কী)"
     override val registeredDevicesLabel = "নিবন্ধিত FCM ডিভাইস"
-    override val testPushBtn = "টেস্ট পুশ"
     override val refreshTokenBtn = "টোকেন রিফ্রেশ"
     override val copyTokenBtn = "টোকেন কপি"
     override val pushAutoDispatchLabel = "শিডিউল্ড পুশ অটো-ডেলিভারি"
@@ -1334,4 +1654,159 @@ object BanglaStrings : AppStrings {
     override val pushPermissionGrantedLabel = "Android পুশ পারমিশন চালু আছে"
     override val pushPermissionDeniedLabel = "পুশ পারমিশন অনুমোদন প্রয়োজন"
     override val pushChannelActiveDesc = "নতুন নোটিশ সরাসরি ফোনের নোটিফিকেশন বারে পৌঁছে যাবে।"
+    override val resendPushBtn = "পুনরায় পুশ"
+    override val openNotificationSettingsBtn = "ফোন নোটিফিকেশন সেটিংস"
+    override val livePushAlertBadge = "লাইভ এলার্ট"
+    override val openBtn = "খুলুন"
+    override val dismissBtn = "বন্ধ"
+    override val homeEnablePushTitle = "তাৎক্ষণিক পুশ নোটিফিকেশন চালু করুন"
+    override val homeEnablePushSubtitle = "পরীক্ষার রিমাইন্ডার, ফলাফল ও অ্যাডমিন নোটিশ সরাসরি ফোনে পান।"
+    override val adminOperationsTab = "অপারেশন ও লগ"
+    override val draftQuestionsTitle = "এআই ড্রাফট প্রশ্ন যাচাই"
+    override val pendingResultsTitle = "প্রকাশের অপেক্ষায় ফলাফল"
+    override val liveSessionsTitle = "চলমান কুইজ সেশন"
+    override val auditLogsTitle = "অ্যাডমিন অডিট লগ"
+    override val addQuestionBtn = "প্রশ্ন যোগ করুন"
+    override val editSheetBtn = "শিট এডিট"
+    override val deleteSheetBtn = "শিট মুছুন"
+    override val publishResultBtn = "ফলাফল প্রকাশ"
+    override val finalizeSessionBtn = "মেয়াদোত্তীর্ণ শেষ"
+    override val noInternetTitle = "ইন্টারনেট সংযোগ নেই"
+    override val noInternetBody = "পরীক্ষা, ওয়ালেট এবং লাইভ নোটিফিকেশন সিঙ্ক করতে অনলাইন কুইজে সক্রিয় ইন্টারনেট সংযোগ প্রয়োজন।"
+    override val checkWifiMobileDataHint = "অনুগ্রহ করে Wi-Fi বা মোবাইল ডাটা চালু করে পুনরায় চেষ্টা করুন।"
+    override val retryConnectionBtn = "পুনরায় চেষ্টা করুন"
+    override val openInternetSettingsBtn = "Wi-Fi ও ইন্টারনেট সেটিংস"
+    override val depositModeLabel = "যাচাইকরণ মোড"
+    override val autoModeLabel = "DB রেকর্ড ম্যাচ (ম্যানুয়াল)"
+    override val manualModeLabel = "ম্যানুয়াল রিভিউ"
+    override val autoVerifyActiveHint = "অ্যাডমিন রিভিউ / DB রেকর্ড যাচাই — লাইভ মার্চেন্ট গেটওয়ে কনফিগার করা হয়নি।"
+    override val manualVerifyActiveHint = "ম্যানুয়াল ভেরিফাই চালু আছে — অ্যাডমিন Firebase Database-এ TrxID যাচাই করে ব্যালেন্স যোগ করবেন।"
+    override val receiptDetailTitle = "পেমেন্ট রসিদ"
+    override val receiptIdLabel = "রসিদ আইডি"
+    override val verificationModeLabel = "যাচাইকরণ পদ্ধতি"
+    override val verificationSourceLabel = "যাচাই করেছে"
+    override val merchantAccountLabel = "মার্চেন্ট / এজেন্ট নম্বর"
+    override val senderNumberLabel = "প্রেরকের নম্বর"
+    override val adminNoteLabel = "অ্যাডমিন নোট"
+    override val methodDisabledMsg = "এই পেমেন্ট মাধ্যমটি বর্তমানে অ্যাডমিন কর্তৃক বন্ধ রয়েছে।"
+    override val tapForReceiptHint = "বিস্তারিত রসিদ দেখতে যেকোনো আইটেমে ট্যাপ করুন"
+    override val enabledMethodsLabel = "সক্রিয় পেমেন্ট মাধ্যমসমূহ"
+    override val connectedSignalLabel = "সংযুক্ত"
+    override val disconnectedSignalLabel = "বিচ্ছিন্ন / ত্রুটি"
+    override val latencyLabel = "লেটেন্সি"
+    override val testAndSaveBtn = "সংরক্ষণ ও টেস্ট সিগন্যাল"
+    override val loginSliderSettingsTitle = "লগইন ও রেজিস্টার স্লাইডার সেটিংস"
+    override val enableAuthSliderLabel = "অথ স্ক্রিন স্লাইডার চালু"
+    override val showOnLoginLabel = "লগইন স্ক্রিনে দেখান"
+    override val showOnRegisterLabel = "রেজিস্টার স্ক্রিনে দেখান"
+    override val autoPlaySliderLabel = "অটো-প্লে স্লাইড"
+    override val sliderIntervalLabel = "স্লাইড সময় (সেকেন্ড)"
+    override val transitionEffectLabel = "ট্রানজিশন ইফেক্ট"
+    override val swipeEnabledLabel = "ইউজার সোয়াইপ চালু"
+    override val showIndicatorsLabel = "ডট ইন্ডিকেটর দেখান"
+    override val infiniteLoopLabel = "অবিরাম লুপ"
+    override val wrongOnlyFilterLabel = "শুধু ভুল উত্তর"
+    override val orangePinkTheme = "অরেঞ্জ-পিংক আধুনিক"
+    override val drawerMenuDesc = "নেভিগেশন মেনু খুলুন"
+    override val myQuizzesTitle = "আমার কুইজ ও প্রচেষ্টা"
+    override val savedQuestionsTitle = "সংরক্ষিত প্রশ্নসমূহ"
+    override val achievementsTitle = "অর্জন ও ধারাবাহিকতা"
+    override val contactUsTitle = "যোগাযোগ ও পরিচিতি"
+    override val streakDaysLabel = "দিনের ধারাবাহিকতা"
+    override val unlockedPacksSection = "আনলক করা প্যাক"
+    override val inProgressSessionsSection = "চলমান পরীক্ষাসমূহ"
+    override val completedAttemptsSection = "সম্পন্ন প্রচেষ্টা"
+    override val bookmarkQuestionLabel = "প্রশ্ন সংরক্ষণ"
+    override val removeBookmarkLabel = "সংরক্ষিত"
+    override val perQuestionTimerLabel = "প্রতি প্রশ্নের সময়"
+    override val confirmLockActionBtn = "উত্তর লক ও নিশ্চিত করুন"
+    override val backwardNavDisabledNotice = "এই পরীক্ষায় আগের প্রশ্নে ফিরে যাওয়ার সুবিধা বন্ধ রাখা হয়েছে।"
+    override val screenProtectionActiveNote = "স্ক্রিন সুরক্ষা চালু আছে (FLAG_SECURE)"
+    override val screenProtectionDisclosure = "ডিভাইসের সক্ষমতা অনুযায়ী Android FLAG_SECURE এর মাধ্যমে স্ক্রিনশট ও রেকর্ডিং সীমিত করা হয়েছে।"
+    override val dynamicWatermarkLabel = "পরীক্ষার ওয়াটারমার্ক"
+    override val generationModeLabel = "প্রশ্নপত্র ধরন"
+    override val generationModeCommon = "সাধারণ শিট"
+    override val generationModePersonalized = "ভিন্ন / শাফলড শিট"
+    override val paymentsComingSoonTitle = "শীঘ্রই আসছে"
+    override val paymentsUnavailableNotice = "পেমেন্ট সেবা সাময়িকভাবে বন্ধ আছে। ফ্রি কুইজ এবং অ্যাডমিন কুপন ব্যবহার করতে পারবেন।"
+    override val leaderboardScopeGlobal = "সামগ্রিক"
+    override val leaderboardScopeWeekly = "সাপ্তাহিক"
+    override val leaderboardScopeMonthly = "মাসিক"
+    override val leaderboardScopeCategory = "বিষয়ভিত্তিক"
+    override val leaderboardScopeSheet = "শিট ভিত্তিক"
+    override val leaderboardSuspendedNotice = "মডারেশনের কারণে পাবলিক লিডারবোর্ড থেকে সরানো হয়েছে।"
+    override val verificationCodeLabel = "যাচাই কোড"
+    override val attemptNumberLabel = "প্রচেষ্টা"
+    override val reportDownloadBlockedNotice = "অ্যাডমিন অনুমোদন না দেওয়া পর্যন্ত এই শিটের রিপোর্ট ডাউনলোড বন্ধ আছে।"
+    override val updateAvailableTitle = "নতুন আপডেট উপলব্ধ"
+    override val forceUpdateTitle = "অ্যাপ আপডেট আবশ্যক"
+    override val updateNowBtn = "এখনই আপডেট করুন"
+    override val laterBtn = "পরে"
+    override val phoneRequiredError = "অ্যাডমিন নীতি অনুযায়ী ফোন নম্বর প্রদান বাধ্যতামূলক।"
+    override val adminCategoriesBankTab = "ক্যাটাগরি ও ব্যাংক"
+    override val adminLookupModerationTab = "লুকআপ ও মডারেশন"
+    override val adminBrandingFlagsTab = "ব্র্যান্ডিং ও ফ্ল্যাগ"
+    override val adminReportsDiagnosticsTab = "রিপোর্ট ও স্বাস্থ্য"
+    override val csvBulkImportTitle = "CSV / বাল্ক প্রশ্ন ইম্পোর্ট"
+    override val importCsvBtn = "প্রশ্নগুলো ইম্পোর্ট করুন"
+    override val lookupByCodeOrIdHint = "শিট কোড, UID, সেশন বা রেজাল্ট আইডি লিখুন..."
+    override val searchLookupBtn = "খুঁজুন"
+    override val suspendLeaderboardBtn = "র‍্যাংক স্থগিত"
+    override val restoreLeaderboardBtn = "র‍্যাংক পুনর্বহাল"
+    override val brandingSettingsTitle = "ব্র্যান্ড ও যোগাযোগের তথ্য"
+    override val featureFlagsTitle = "ফিচার ফ্ল্যাগ ও রোলআউট"
+    override val diagnosticsHealthTitle = "ডাটা হেলথ ও ডায়াগনস্টিকস"
+    override val runDiagnosticsBtn = "হেলথ চেক চালান"
+    override val exportCsvReportBtn = "CSV রিপোর্ট এক্সপোর্ট / শেয়ার"
+    override val ownerContactLabel = "পরিচালক / প্রশিক্ষক"
+    override val organizationNameLabel = "প্রতিষ্ঠান / একাডেমি"
+    override val websiteLabel = "অফিশিয়াল ওয়েবসাইট"
+    override val copyUidMsg = "UID কপি হয়েছে"
+    override val aiExplainBtn = "Gemini AI দিয়ে ব্যাখ্যা"
+    override val explainingWithAiLabel = "Gemini WebSocket-এ ব্যাখ্যা তৈরি হচ্ছে..."
+    override val wsTransportLabel = "WebSocket লাইভ"
+    override val geminiLiveSettingsTitle = "Gemini Live ও AI সেটিংস"
+    override val geminiLiveSettingsSubtitle = "Android Keystore API কী, REST বনাম Bidi Live WebSocket অবস্থা, হ্যান্ডশেক পিং, টেক্সট টেস্ট এবং নিরাপদ ডায়াগনস্টিকস।"
+    override val openGeminiLiveSettingsBtn = "Gemini Live ও AI সেটিংস"
+    override val restApiStatusLabel = "REST API অবস্থা"
+    override val liveWsStatusLabel = "Live WebSocket অবস্থা"
+    override val handshakeRttLabel = "WS হ্যান্ডশেক / সেটআপ পিং"
+    override val geminiTextRttLabel = "Gemini টেক্সট টার্ন RTT"
+    override val wsConnectBtn = "Live WS সংযুক্ত করুন"
+    override val wsDisconnectBtn = "বিচ্ছিন্ন করুন"
+    override val wsPingCheckBtn = "WS পিং / সেটআপ চেক"
+    override val wsTextTestBtn = "টেক্সট টেস্ট চালান"
+    override val wsReconnectBtn = "পুনঃসংযোগ করুন"
+    override val saveAndValidateKeyBtn = "কী সংরক্ষণ ও যাচাই করুন"
+    override val clearKeyBtn = "সংরক্ষিত কী মুছুন"
+    override val getGeminiKeyBtn = "Gemini API কী সংগ্রহ করুন"
+    override val copyDiagnosticsBtn = "ডায়াগনস্টিকস কপি করুন"
+    override val liveModelLabel = "Live WebSocket মডেল"
+    override val restModelLabel = "REST ফলব্যাক মডেল"
+    override val diagnosticsPanelTitle = "নিরাপদ ডায়াগনস্টিকস"
+    override val confirmClearKeyTitle = "Gemini API কী মুছবেন?"
+    override val confirmClearKeyBody = "এই ডিভাইসের Android Keystore থেকে এনক্রিপ্টেড কী মুছে ফেলবে এবং সক্রিয় WebSocket সংযোগ বন্ধ করবে।"
+    override val questionConfigTitle = "প্রশ্ন কনফিগারেশন"
+    override val questionConfigSubtitle = "প্রশ্নের সংখ্যা (১–১০), প্রতি প্রশ্নের সময়, ব্যাক ন্যাভিগেশন, উত্তর নীতি, শাফল এবং নম্বর নির্ধারণ করুন।"
+    override val openQuestionConfigBtn = "প্রশ্ন কনফিগারেশন"
+    override val questionCountSliderLabel = "প্রশ্নের সংখ্যা (১–১০)"
+    override val enablePerQuestionTimerLabel = "প্রতি প্রশ্নের টাইমার চালু"
+    override val perQuestionTimeLabel = "প্রতি প্রশ্নের সময়"
+    override val customSecondsLabel = "কাস্টম সেকেন্ড (৫–৩০০ সে.)"
+    override val calculatedDurationLabel = "স্বয়ংক্রিয় মোট সময়"
+    override val customTotalDurationLabel = "ঐচ্ছিক মোট সীমা (সেকেন্ড, খালি = অটো)"
+    override val autoAdvanceTimeoutLabel = "সময় শেষ হলে পরের প্রশ্নে অটো-যান"
+    override val markTimeoutSkippedLabel = "সময় শেষ হওয়া উত্তরহীন প্রশ্ন স্কিপ ধরুন"
+    override val allowBackNavConfigLabel = "আগের প্রশ্নে ফিরে যাওয়ার অনুমতি"
+    override val randomizeOrderLabel = "প্রশ্নের ক্রম এলোমেলো করুন (SecureRandom)"
+    override val randomizeOptionsLabel = "প্রতি সেশনে A/B/C/D অপশন শাফল করুন"
+    override val marksPerQuestionLabel = "প্রতি প্রশ্নের নম্বর"
+    override val negativeMarksInputLabel = "ভুল উত্তরে নেগেটিভ মার্ক"
+    override val passPercentageLabel = "পাস শতাংশ (%)"
+    override val delayedResultLabel = "বিলম্বিত ফলাফল প্রকাশ"
+    override val certificateEnabledLabel = "পাস করলে সার্টিফিকেট চালু"
+    override val applyConfigBtn = "কনফিগারেশন প্রয়োগ করুন"
+    override val resetDefaultsBtn = "ডিফল্ট রিসেট"
+    override val gatewayNotConfiguredLabel = "গেটওয়ে কনফিগার করা হয়নি"
+    override val gatewayNotConfiguredNotice = "লাইভ bKash/Nagad/Rocket/Upay অটো-গেটওয়ে ওয়েবভুক কনফিগার করা হয়নি। ডিপোজিটগুলো অ্যাডমিনের ম্যানুয়াল যাচাইয়ের জন্য Firebase Database-এ জমা থাকে।"
 }

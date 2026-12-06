@@ -11,6 +11,7 @@ enum class AuthValidationError {
     NAME_REQUIRED,
     EMAIL_INVALID,
     PHONE_INVALID,
+    PHONE_REQUIRED,
     PASSWORD_WEAK,
     PASSWORD_MISMATCH,
     TERMS_REQUIRED
@@ -30,9 +31,11 @@ object AuthValidator {
         return if (clean.isEmpty() || !EMAIL_REGEX.matches(clean)) AuthValidationError.EMAIL_INVALID else null
     }
 
-    fun validatePhoneOptional(phone: String): AuthValidationError? {
+    fun validatePhoneOptional(phone: String): AuthValidationError? = validatePhone(phone, required = false)
+
+    fun validatePhone(phone: String, required: Boolean): AuthValidationError? {
         val clean = phone.trim()
-        if (clean.isEmpty()) return null
+        if (clean.isEmpty()) return if (required) AuthValidationError.PHONE_REQUIRED else null
         val digitCount = clean.count { it.isDigit() }
         return if (!PHONE_ALLOWED_REGEX.matches(clean) || digitCount < 6 || digitCount > 15) {
             AuthValidationError.PHONE_INVALID

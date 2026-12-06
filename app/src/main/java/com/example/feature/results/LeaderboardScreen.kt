@@ -31,6 +31,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +55,7 @@ import com.example.core.localization.formatNumberForLanguage
 import com.example.core.localization.strings
 import com.example.data.model.LeaderboardEntry
 import com.example.data.model.QuizSheet
+import com.example.data.model.SubjectItem
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,15 +63,29 @@ import kotlin.math.roundToInt
 fun LeaderboardScreen(
     leaderboardState: UiState<List<LeaderboardEntry>>,
     sheets: List<QuizSheet>,
+    subjects: List<SubjectItem> = emptyList(),
     onBack: () -> Unit,
-    onLoadLeaderboard: (sheetId: String?) -> Unit
+    onLoadLeaderboard: (sheetId: String?) -> Unit,
+    onLoadLeaderboardScoped: ((sheetId: String?, scope: String, subjectId: String?) -> Unit)? = null
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
+    var selectedScope by remember { mutableStateOf("global") }
     var selectedSheetId by remember { mutableStateOf<String?>(null) }
+    var selectedSubjectId by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(selectedSheetId) {
-        onLoadLeaderboard(selectedSheetId)
+    fun triggerLoad() {
+        val sheetArg = if (selectedScope == "sheet" || selectedSheetId != null) selectedSheetId else null
+        val subjectArg = if (selectedScope == "subject") selectedSubjectId else null
+        if (onLoadLeaderboardScoped != null) {
+            onLoadLeaderboardScoped(sheetArg, selectedScope, subjectArg)
+        } else {
+            onLoadLeaderboard(sheetArg)
+        }
+    }
+
+    LaunchedEffect(selectedScope, selectedSheetId, selectedSubjectId) {
+        triggerLoad()
     }
 
     Scaffold(
@@ -83,7 +99,7 @@ fun LeaderboardScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { onLoadLeaderboard(selectedSheetId) },
+                        onClick = { triggerLoad() },
                         modifier = Modifier.testTag("leaderboard_refresh")
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = s.retry)
@@ -92,11 +108,16 @@ fun LeaderboardScreen(
             )
         }
     ) { padding ->
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = leaderboardState is UiState.Loading,
+            onRefresh = { triggerLoad() },
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .padding(padding),
+                .padding(padding)
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -121,7 +142,46 @@ fun LeaderboardScreen(
                 }
             }
 
-            if (sheets.isNotEmpty()) {
+            item {
+                val scopeChoices = listOf(
+                    "global" to s.leaderboardScopeGlobal,
+                    "weekly" to s.leaderboardScopeWeekly,
+                    "monthly" to s.leaderboardScopeMonthly,
+                    "subject" to s.leaderboardScopeCategory,
+                    "sheet" to s.leaderboardScopeSheet
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(scopeChoices, key = { it.first }) { (scopeId, scopeLabel) ->
+                        FilterChip(
+                            selected = selectedScope == scopeId,
+                            onClick = {
+                                selectedScope = scopeId
+                                if (scopeId != "sheet") selectedSheetId = null
+                                if (scopeId != "subject") selectedSubjectId = null
+                            },
+                            label = { Text(scopeLabel) },
+                            modifier = Modifier.testTag("leaderboard_scope_$scopeId")
+                        )
+                    }
+                }
+            }
+
+            if (selectedScope == "subject" && subjects.isNotEmpty()) {
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(subjects, key = { "lb_sub_${it.id}" }) { subject ->
+                            val (sName, _) = bilingualText(subject.nameEn, subject.nameBn, lang)
+                            FilterChip(
+                                selected = selectedSubjectId == subject.id,
+                                onClick = { selectedSubjectId = if (selectedSubjectId == subject.id) null else subject.id },
+                                label = { Text(sName, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if ((selectedScope == "sheet" || selectedScope == "global") && sheets.isNotEmpty()) {
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
@@ -135,7 +195,14 @@ fun LeaderboardScreen(
                             val (title, _) = bilingualText(sheet.titleEn, sheet.titleBn, lang)
                             FilterChip(
                                 selected = selectedSheetId == sheet.id,
-                                onClick = { selectedSheetId = if (selectedSheetId == sheet.id) null else sheet.id },
+                                onClick = {
+                                    if (selectedSheetId == sheet.id) {
+                                        selectedSheetId = null
+                                    } else {
+                                        selectedScope = "sheet"
+                                        selectedSheetId = sheet.id
+                                    }
+                                },
                                 label = { Text(title, maxLines = 1) }
                             )
                         }
@@ -152,7 +219,7 @@ fun LeaderboardScreen(
                     item {
                         ErrorStateCard(
                             message = leaderboardState.message,
-                            onRetry = { onLoadLeaderboard(selectedSheetId) }
+                            onRetry = { triggerLoad() }
                         )
                     }
                 }
@@ -251,6 +318,7 @@ fun LeaderboardScreen(
                     }
                 }
             }
+        }
         }
     }
 }

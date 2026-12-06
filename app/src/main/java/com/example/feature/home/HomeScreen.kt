@@ -1,5 +1,9 @@
 package com.example.feature.home
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -29,23 +33,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,18 +64,25 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import com.example.core.common.EmptyStateView
 import com.example.core.common.ErrorStateCard
@@ -77,9 +94,11 @@ import com.example.core.localization.bilingualText
 import com.example.core.localization.formatBdtPrice
 import com.example.core.localization.formatNumberForLanguage
 import com.example.core.localization.strings
+import com.example.core.notifications.OnlineQuizMessagingService
 import com.example.core.theme.LocalReduceMotion
 import com.example.data.model.AppPublicConfig
 import com.example.data.model.BannerItem
+import com.example.data.model.BrandingConfig
 import com.example.data.model.GlobalAnnouncement
 import com.example.data.model.NotificationItem
 import com.example.data.model.PackUnlockItem
@@ -88,6 +107,8 @@ import com.example.data.model.QuizSession
 import com.example.data.model.QuizSheet
 import com.example.data.model.SubjectItem
 import com.example.data.model.UserProfile
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val DEFAULT_HOME_SECTIONS = listOf(
@@ -105,6 +126,7 @@ private val DEFAULT_HOME_SECTIONS = listOf(
     "support_footer"
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     userProfileState: UiState<UserProfile?>,
@@ -130,11 +152,41 @@ fun HomeScreen(
     onOpenWallet: () -> Unit,
     onOpenLeaderboard: () -> Unit = {},
     onOpenQrScanner: () -> Unit = {},
-    onOpenAdminPortal: () -> Unit = {}
+    onOpenAdminPortal: () -> Unit = {},
+    onPushPermissionGranted: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {},
+    branding: BrandingConfig = BrandingConfig(),
+    streakDays: Int = 0,
+    onOpenMyQuizzes: () -> Unit = {},
+    onOpenSavedQuestions: () -> Unit = {},
+    onOpenAchievements: () -> Unit = {},
+    onOpenContactUs: () -> Unit = {},
+    onRefresh: () -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
+    val context = LocalContext.current
     val reduceMotion = LocalReduceMotion.current
+    val scope = rememberCoroutineScope()
+    var isRefreshing by remember { mutableStateOf(false) }
+    var pushPermGranted by remember {
+        mutableStateOf(OnlineQuizMessagingService.isPushPermissionGranted(context))
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val nowGranted = OnlineQuizMessagingService.isPushPermissionGranted(context)
+        if (!pushPermGranted && nowGranted) {
+            onPushPermissionGranted()
+        }
+        pushPermGranted = nowGranted
+    }
+    val homePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        pushPermGranted = granted || OnlineQuizMessagingService.isPushPermissionGranted(context)
+        if (pushPermGranted) {
+            onPushPermissionGranted()
+        }
+    }
     val profile = (userProfileState as? UiState.Success)?.data
     val unreadCount = (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
     val sheets = (sheetsState as? UiState.Success)?.data.orEmpty()
@@ -175,8 +227,19 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        IconButton(
+                            onClick = onOpenDrawer,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_drawer_menu_btn")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Menu,
+                                contentDescription = s.drawerMenuDesc
+                            )
+                        }
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -208,7 +271,8 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = profile?.effectiveName?.ifBlank { s.appName } ?: s.appName,
+                                text = profile?.effectiveName?.ifBlank { branding.brandName.ifBlank { s.appName } }
+                                    ?: branding.brandName.ifBlank { s.appName },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -386,6 +450,43 @@ fun HomeScreen(
                                 modifier = Modifier.height(34.dp).testTag("home_support_quick_chip")
                             )
                         }
+                        item(key = "chip_my_quizzes") {
+                            AssistChip(
+                                onClick = onOpenMyQuizzes,
+                                label = { Text(s.myQuizzesTitle) },
+                                leadingIcon = { Icon(Icons.Rounded.Quiz, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.height(34.dp).testTag("home_my_quizzes_chip")
+                            )
+                        }
+                        item(key = "chip_saved") {
+                            AssistChip(
+                                onClick = onOpenSavedQuestions,
+                                label = { Text(s.savedQuestionsTitle) },
+                                leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.height(34.dp).testTag("home_saved_questions_chip")
+                            )
+                        }
+                        item(key = "chip_achievements") {
+                            AssistChip(
+                                onClick = onOpenAchievements,
+                                label = {
+                                    Text(
+                                        if (streakDays > 0) "${s.achievementsTitle} (${formatNumberForLanguage(streakDays, lang)}d)"
+                                        else s.achievementsTitle
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.height(34.dp).testTag("home_achievements_chip")
+                            )
+                        }
+                        item(key = "chip_contact") {
+                            AssistChip(
+                                onClick = onOpenContactUs,
+                                label = { Text(s.contactUsTitle) },
+                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.height(34.dp).testTag("home_contact_chip")
+                            )
+                        }
                     }
                 }
 
@@ -432,13 +533,60 @@ fun HomeScreen(
             )
 
             // INDEPENDENT SCROLLING AREA BELOW LEADERBOARD (Subjects Header + Cards & Content)
-            LazyColumn(
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    scope.launch {
+                        isRefreshing = true
+                        onRefresh()
+                        delay(450)
+                        isRefreshing = false
+                    }
+                },
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxWidth()
             ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                if (!pushPermGranted) {
+                    item(key = "home_push_perm_prompt") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth().testTag("home_push_permission_card"),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(s.homeEnablePushTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(s.homeEnablePushSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                }
+                                Button(
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            homePermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            runCatching {
+                                                context.startActivity(OnlineQuizMessagingService.buildNotificationSettingsIntent(context))
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("home_enable_push_btn")
+                                ) {
+                                    Text(s.enablePushBtn)
+                                }
+                            }
+                        }
+                    }
+                }
                 sectionOrder.forEach { sectionKey ->
                     when (sectionKey) {
                         "continue_learning" -> {
@@ -815,6 +963,7 @@ fun HomeScreen(
                 }
             }
         }
+            }
             }
         }
     }

@@ -4,6 +4,7 @@ import { getDatabase } from "firebase-admin/database";
 import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import { GoogleGenAI } from "@google/genai";
 import {
   BOOTSTRAP_SUPER_ADMIN_EMAIL,
@@ -49,6 +50,8 @@ const rtdb = getDatabase();
 const messaging = getMessaging();
 
 const REGION = "asia-southeast1";
+const DEFAULT_WEB_PUSH_VAPID_KEY =
+  "BCX3txyGs6unrrcvgk0est6SN7C80YlXBARWgrATafgPz7LUV0H2Pi4SM-rWiipjcQWdV7iiJX9btBAgwV7ptgo";
 
 // Runtime cache backed by server-only Firestore doc `private_secrets/integrations` (allow read, write: if false)
 const runtimeSecretCache: { geminiKey?: string; imagebbKey?: string } = {};
@@ -493,10 +496,21 @@ export const createQuizSession = onCall({ region: REGION }, async (request) => {
   });
 
   const durationSeconds = Number(sheet.durationSeconds ?? 600);
+  const perQuestionSeconds = Math.max(0, Number(sheet.perQuestionSeconds ?? 0));
+  const autoAdvanceOnQuestionTimeout = sheet.autoAdvanceOnQuestionTimeout !== false;
+  const allowQuestionBackNav = sheet.allowQuestionBackNav !== false;
+  const secureScreenEnabled = sheet.secureScreenEnabled !== false;
+  const watermarkEnabled = sheet.watermarkEnabled !== false;
+  const allowReportDownload = sheet.allowReportDownload !== false;
+  const generationMode = sheet.generationMode === "personalized" ? "personalized" : "common";
+  const attemptNumber = prevAttemptsSnap.size + 1;
+  const generatedSheetNumber = `${String(sheet.sheetCode ?? "QZ")}-U${caller.uid.slice(0, 4).toUpperCase()}-A${attemptNumber}`;
+
   const nowMs = Date.now();
   const expiresAt = Timestamp.fromMillis(nowMs + durationSeconds * 1000);
 
   const sessionRef = db.collection("quiz_sessions").doc();
+  const assignmentRef = db.collection("quiz_assignments").doc(sessionRef.id);
   const keyRef = db.collection("quiz_session_keys").doc(sessionRef.id);
   const activityRef = db
     .collection("user_activity")
@@ -515,6 +529,16 @@ export const createQuizSession = onCall({ region: REGION }, async (request) => {
     answerPolicy: String(sheet.answerPolicy ?? "lock_on_first_select"),
     pauseOnNetworkLoss: sheet.pauseOnNetworkLoss === true,
     durationSeconds,
+    perQuestionSeconds,
+    autoAdvanceOnQuestionTimeout,
+    allowQuestionBackNav,
+    secureScreenEnabled,
+    watermarkEnabled,
+    allowReportDownload,
+    generationMode,
+    attemptNumber,
+    generatedSheetNumber,
+    assignmentId: assignmentRef.id,
     marksPerQuestion: Number(sheet.marksPerQuestion ?? 1),
     negativeMarks: Number(sheet.negativeMarks ?? 0),
     passPercentage: Number(sheet.passPercentage ?? 40),
@@ -530,6 +554,19 @@ export const createQuizSession = onCall({ region: REGION }, async (request) => {
     expiresAt,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  batch.set(assignmentRef, {
+    userId: caller.uid,
+    sheetId,
+    sheetCode: String(sheet.sheetCode ?? ""),
+    sessionId: sessionRef.id,
+    generatedSheetNumber,
+    attemptNumber,
+    questionCount: clientQuestions.length,
+    generationMode,
+    idempotencyKey: idempotencyKey || sessionRef.id,
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   batch.set(keyRef, {
@@ -821,6 +858,11 @@ async function gradeAndFinalizeSession(params: {
       published: !delayed,
       answersReleased,
       certificateEnabled: session.certificateEnabled === true,
+      allowReportDownload: session.allowReportDownload !== false,
+      attemptNumber: Number(session.attemptNumber ?? 1),
+      generatedSheetNumber: String(session.generatedSheetNumber ?? ""),
+      leaderboardSuspended: false,
+      verificationCode: `OQ-${String(session.sheetCode ?? "QZ")}-${resultRef.id.slice(0, 6).toUpperCase()}`,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
@@ -1205,7 +1247,7 @@ export const testGeminiConnection = onCall({ region: REGION }, async (request) =
   await requireRole(caller, ["super_admin", "admin"]);
 
   const data = (request.data ?? {}) as Record<string, unknown>;
-  const modelName = String(data.modelName ?? "gemini-2.5-flash").trim();
+  const modelName = String(data.modelName ?? "gemini-2.5-flash").trim() || "gemini-2.5-flash";
   const providedKey = typeof data.apiKey === "string" ? data.apiKey.trim() : "";
   if (providedKey) {
     await requireRole(caller, ["super_admin", "admin"]);
@@ -1221,35 +1263,54 @@ export const testGeminiConnection = onCall({ region: REGION }, async (request) =
       status: "not_configured",
       maskedKeyHint: "",
       modelName,
+      latencyMs: 0,
+      checkedAtMs: Date.now(),
       lastMessage: "Configure GEMINI_API_KEY in Admin Integrations or Firebase Secret Manager.",
       updatedAt: FieldValue.serverTimestamp(),
     });
     return { status: "not_configured", message: "GEMINI_API_KEY not configured on server." };
   }
 
+  const startedAt = Date.now();
   try {
     const ai = new GoogleGenAI({ apiKey: effectiveKey });
     const res = await ai.models.generateContent({
       model: modelName,
       contents: "Reply with OK",
     });
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const checkedAtMs = Date.now();
     const ok = Boolean(res.text);
+    const lastMessage = ok ? `Connected (${modelName} • ${latencyMs}ms)` : "Empty response from Gemini";
     await statusRef.set({
       provider: "gemini",
       status: ok ? "connected" : "error",
       maskedKeyHint: maskSecret(effectiveKey),
       modelName,
-      lastMessage: ok ? `Verified with ${modelName}` : "Empty response",
+      latencyMs,
+      checkedAtMs,
+      lastMessage,
       updatedAt: FieldValue.serverTimestamp(),
     });
-    return { status: ok ? "connected" : "error", maskedKeyHint: maskSecret(effectiveKey) };
+    return {
+      status: ok ? "connected" : "error",
+      maskedKeyHint: maskSecret(effectiveKey),
+      modelName,
+      latencyMs,
+      checkedAtMs,
+      lastMessage,
+    };
   } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const checkedAtMs = Date.now();
     const msg = err instanceof Error ? err.message : "Connection check failed";
     await statusRef.set({
       provider: "gemini",
       status: "error",
       maskedKeyHint: maskSecret(effectiveKey),
       modelName,
+      latencyMs,
+      checkedAtMs,
       lastMessage: msg.slice(0, 200),
       updatedAt: FieldValue.serverTimestamp(),
     });
@@ -1258,6 +1319,9 @@ export const testGeminiConnection = onCall({ region: REGION }, async (request) =
 });
 
 // 12. ImageBB Server-Side Verification & Banner / Avatar Upload Proxy
+const TINY_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
 export const testImageBBConnection = onCall({ region: REGION }, async (request) => {
   const caller = requireAuth(request);
   await requireRole(caller, ["super_admin", "admin"]);
@@ -1275,21 +1339,91 @@ export const testImageBBConnection = onCall({ region: REGION }, async (request) 
       provider: "imagebb",
       status: "not_configured",
       maskedKeyHint: "",
+      latencyMs: 0,
+      checkedAtMs: Date.now(),
       lastMessage: "Configure IMAGEBB_API_KEY in Admin Integrations or Firebase Secret Manager.",
       updatedAt: FieldValue.serverTimestamp(),
     });
     return { status: "not_configured", message: "IMAGEBB_API_KEY not configured." };
   }
 
-  await statusRef.set({
-    provider: "imagebb",
-    status: "connected",
-    maskedKeyHint: maskSecret(effectiveKey),
-    lastMessage: "Server proxy key configured.",
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-  return { status: "connected", maskedKeyHint: maskSecret(effectiveKey) };
+  const startedAt = Date.now();
+  try {
+    const form = new URLSearchParams();
+    form.append("key", effectiveKey);
+    form.append("image", TINY_PNG_BASE64);
+    form.append("name", "onlinequiz_healthcheck");
+    form.append("expiration", "60");
+
+    const resp = await fetch("https://api.imgbb.com/1/upload", {
+      method: "POST",
+      body: form,
+    });
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const checkedAtMs = Date.now();
+    const json = (await resp.json().catch(() => ({}))) as {
+      success?: boolean;
+      status?: number;
+      error?: { message?: string };
+    };
+
+    if (!resp.ok || !json.success) {
+      const errMsg = json.error?.message ?? `ImageBB rejected API key (HTTP ${resp.status})`;
+      await statusRef.set({
+        provider: "imagebb",
+        status: "error",
+        maskedKeyHint: maskSecret(effectiveKey),
+        latencyMs,
+        checkedAtMs,
+        lastMessage: errMsg.slice(0, 200),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      throw new HttpsError("unavailable", errMsg);
+    }
+
+    const lastMessage = `Live upload handshake OK (${latencyMs}ms)`;
+    await statusRef.set({
+      provider: "imagebb",
+      status: "connected",
+      maskedKeyHint: maskSecret(effectiveKey),
+      latencyMs,
+      checkedAtMs,
+      lastMessage,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return {
+      status: "connected",
+      maskedKeyHint: maskSecret(effectiveKey),
+      latencyMs,
+      checkedAtMs,
+      lastMessage,
+    };
+  } catch (err) {
+    if (err instanceof HttpsError) throw err;
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const checkedAtMs = Date.now();
+    const msg = err instanceof Error ? err.message : "ImageBB connection check failed";
+    await statusRef.set({
+      provider: "imagebb",
+      status: "error",
+      maskedKeyHint: maskSecret(effectiveKey),
+      latencyMs,
+      checkedAtMs,
+      lastMessage: msg.slice(0, 200),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    throw new HttpsError("unavailable", msg);
+  }
 });
+
+function isAllowedRasterBase64(cleanBase64: string): boolean {
+  return (
+    cleanBase64.startsWith("iVBORw0KGgo") ||
+    cleanBase64.startsWith("/9j/") ||
+    cleanBase64.startsWith("R0lGOD") ||
+    cleanBase64.startsWith("UklGR")
+  );
+}
 
 export const uploadPublicBannerImage = onCall({ region: REGION }, async (request) => {
   const caller = requireAuth(request);
@@ -1299,12 +1433,19 @@ export const uploadPublicBannerImage = onCall({ region: REGION }, async (request
   const name = String(data.name ?? "onlinequiz-banner").trim().slice(0, 80);
 
   if (!base64Image) throw new HttpsError("invalid-argument", "base64Image is required.");
+  if (base64Image.length > 4_000_000) {
+    throw new HttpsError("invalid-argument", "Banner image payload too large (max ~3MB).");
+  }
+  const cleanBase64 = (base64Image.includes(",") ? base64Image.split(",").pop() || base64Image : base64Image).trim();
+  if (cleanBase64.length < 16 || !isAllowedRasterBase64(cleanBase64)) {
+    throw new HttpsError("invalid-argument", "Unsupported banner image format. Please upload PNG, JPG, GIF, or WEBP.");
+  }
+
   const apiKey = await getIntegrationSecret("imagebb");
   if (!apiKey) {
     throw new HttpsError("failed-precondition", "IMAGEBB_API_KEY is not configured on backend.");
   }
 
-  const cleanBase64 = base64Image.includes(",") ? base64Image.split(",").pop() || base64Image : base64Image;
   const form = new URLSearchParams();
   form.append("key", apiKey);
   form.append("image", cleanBase64);
@@ -1448,21 +1589,234 @@ export const validateAndImportQuestionFile = onCall({ region: REGION }, async (r
 });
 
 // 14. Admin Push Campaign Dispatcher & Fan-out
+async function resolveTargetUserIds(
+  targetAudience: string,
+  targetUserInput: string
+): Promise<{ audience: "all" | "user"; targetUserId: string; uids: string[] }> {
+  const safeAudience: "all" | "user" = targetAudience === "user" ? "user" : "all";
+  const rawInput = targetUserInput.trim();
+  if (safeAudience === "user") {
+    if (!rawInput) {
+      throw new HttpsError("invalid-argument", "targetUserId or email is required when targeting a user.");
+    }
+    let resolvedUid = rawInput;
+    if (rawInput.includes("@")) {
+      const lowerEmail = rawInput.toLowerCase();
+      const userByEmail = await db
+        .collection("users")
+        .where("email", "==", lowerEmail)
+        .limit(1)
+        .get();
+      if (!userByEmail.empty) {
+        resolvedUid = userByEmail.docs[0].id;
+      } else {
+        const authUser = await auth.getUserByEmail(rawInput).catch(() => null);
+        if (!authUser) {
+          throw new HttpsError("not-found", `No student found for email: ${rawInput}`);
+        }
+        resolvedUid = authUser.uid;
+      }
+    }
+    return { audience: "user", targetUserId: resolvedUid, uids: [resolvedUid] };
+  }
+  const usersSnap = await db.collection("users").where("status", "==", "active").limit(500).get();
+  return {
+    audience: "all",
+    targetUserId: "",
+    uids: usersSnap.docs.map((d) => d.id),
+  };
+}
+
+async function deliverNoticeToTargets(params: {
+  noticeId: string;
+  titleEn: string;
+  titleBn: string;
+  bodyEn: string;
+  bodyBn: string;
+  category: string;
+  deepLink: string;
+  targetAudience: "all" | "user";
+  targetUserId: string;
+  targetUids: string[];
+  sendFcmPush: boolean;
+  versionMs: number;
+}): Promise<{ deliveredUsers: number; fcmSuccess: number; fcmFailure: number }> {
+  const {
+    noticeId,
+    titleEn,
+    titleBn,
+    bodyEn,
+    bodyBn,
+    category,
+    deepLink,
+    targetAudience,
+    targetUserId,
+    targetUids,
+    sendFcmPush,
+    versionMs,
+  } = params;
+
+  let deliveredUsers = 0;
+  for (let i = 0; i < targetUids.length; i += 400) {
+    const chunk = targetUids.slice(i, i + 400);
+    const fanBatch = db.batch();
+    chunk.forEach((uid) => {
+      const notifRef = db
+        .collection("user_notifications")
+        .doc(uid)
+        .collection("items")
+        .doc(noticeId);
+      fanBatch.set(
+        notifRef,
+        {
+          titleEn,
+          titleBn,
+          bodyEn,
+          bodyBn,
+          category,
+          deepLink,
+          read: false,
+          archived: false,
+          versionMs,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      deliveredUsers++;
+    });
+    await fanBatch.commit();
+  }
+
+  // Broadcast live RTDB push_event so connected Android & Web clients alert immediately inside the app
+  await rtdb
+    .ref(`push_events/${noticeId}`)
+    .set({
+      noticeId,
+      title: titleEn,
+      titleBn,
+      body: bodyEn,
+      bodyBn,
+      category,
+      deepLink,
+      targetAudience,
+      targetUserId,
+      targetCount: deliveredUsers,
+      versionMs,
+      pushedAtMs: versionMs,
+    })
+    .catch(() => undefined);
+
+  let fcmSuccess = 0;
+  let fcmFailure = 0;
+
+  if (sendFcmPush) {
+    const tokensSnap =
+      targetAudience === "user" && targetUserId
+        ? await db.collection("fcm_installations").where("userId", "==", targetUserId).limit(50).get()
+        : await db.collection("fcm_installations").limit(500).get();
+
+    const installationEntries = tokensSnap.docs
+      .map((d) => ({ id: d.id, userId: String(d.data().userId ?? ""), token: String(d.data().token ?? "") }))
+      .filter((item) => item.token.length >= 10);
+
+    // Deduplicate tokens while keeping doc refs for pruning
+    const tokenToDocs = new Map<string, Array<{ id: string; userId: string }>>();
+    installationEntries.forEach((item) => {
+      const existing = tokenToDocs.get(item.token) ?? [];
+      existing.push({ id: item.id, userId: item.userId });
+      tokenToDocs.set(item.token, existing);
+    });
+    const uniqueTokens = Array.from(tokenToDocs.keys());
+
+    for (let i = 0; i < uniqueTokens.length; i += 500) {
+      const tokenChunk = uniqueTokens.slice(i, i + 500);
+      if (tokenChunk.length === 0) continue;
+      const fcmRes = await messaging.sendEachForMulticast({
+        tokens: tokenChunk,
+        notification: { title: titleEn, body: bodyEn },
+        data: {
+          notificationId: noticeId,
+          title: titleEn,
+          titleBn,
+          body: bodyEn,
+          bodyBn,
+          category,
+          deepLink: deepLink || "notifications",
+          versionMs: String(versionMs),
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: "online_quiz_push",
+            sound: "default",
+            title: titleEn,
+            body: bodyEn,
+          },
+        },
+        webpush: {
+          notification: {
+            title: titleEn,
+            body: bodyEn,
+          },
+          fcmOptions: {
+            link: "/",
+          },
+        },
+      });
+      fcmSuccess += fcmRes.successCount;
+      fcmFailure += fcmRes.failureCount;
+
+      // Clean up permanently invalid/unregistered device tokens
+      const staleDeletes: Promise<unknown>[] = [];
+      fcmRes.responses.forEach((resp, idx) => {
+        if (!resp.success) {
+          const code = resp.error?.code ?? "";
+          if (
+            code === "messaging/registration-token-not-registered" ||
+            code === "messaging/invalid-registration-token"
+          ) {
+            const badToken = tokenChunk[idx];
+            const refs = tokenToDocs.get(badToken) ?? [];
+            refs.forEach((r) => {
+              staleDeletes.push(db.collection("fcm_installations").doc(r.id).delete().catch(() => undefined));
+              if (r.userId) {
+                staleDeletes.push(rtdb.ref(`fcm_tokens/${r.userId}/${r.id}`).remove().catch(() => undefined));
+              }
+            });
+          }
+        }
+      });
+      if (staleDeletes.length > 0) {
+        await Promise.all(staleDeletes);
+      }
+    }
+  }
+
+  return { deliveredUsers, fcmSuccess, fcmFailure };
+}
+
 export const sendPushCampaign = onCall({ region: REGION }, async (request) => {
   const caller = requireAuth(request);
   await requireRole(caller, ["admin", "super_admin"]);
 
   const data = (request.data ?? {}) as Record<string, unknown>;
-  const titleEn = String(data.titleEn ?? "").trim().slice(0, 120);
-  const titleBn = String(data.titleBn ?? "").trim().slice(0, 120) || titleEn;
-  const bodyEn = String(data.bodyEn ?? "").trim().slice(0, 500);
-  const bodyBn = String(data.bodyBn ?? "").trim().slice(0, 500) || bodyEn;
-  const category = String(data.category ?? "announcements").trim();
+  const titleEn = String(data.titleEn ?? "").trim().slice(0, 140);
+  const titleBn = String(data.titleBn ?? "").trim().slice(0, 140) || titleEn;
+  const bodyEn = String(data.bodyEn ?? "").trim().slice(0, 1000);
+  const bodyBn = String(data.bodyBn ?? "").trim().slice(0, 1000) || bodyEn;
+  const category = String(data.category ?? "announcements").trim() || "announcements";
   const deepLink = String(data.deepLink ?? "").trim();
 
   if (!titleEn || !bodyEn) {
     throw new HttpsError("invalid-argument", "titleEn and bodyEn are required.");
   }
+
+  const nowMs = Date.now();
+  const resolved = await resolveTargetUserIds(
+    String(data.targetAudience ?? "all"),
+    String(data.targetUserId ?? "")
+  );
 
   const campaignRef = db.collection("notifications").doc();
   await campaignRef.set({
@@ -1473,57 +1827,36 @@ export const sendPushCampaign = onCall({ region: REGION }, async (request) => {
     category,
     deepLink,
     status: "sent",
-    createdBy: caller.uid,
+    targetAudience: resolved.audience,
+    targetUserId: resolved.targetUserId,
+    scheduledAtMs: 0,
+    sentAtMs: nowMs,
+    deliveredCount: 0,
+    createdBy: caller.email || caller.uid,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
 
-  // Fan out to user_notifications
-  const usersSnap = await db.collection("users").where("status", "==", "active").limit(500).get();
-  const fanBatch = db.batch();
-  usersSnap.docs.forEach((u) => {
-    const notifRef = db
-      .collection("user_notifications")
-      .doc(u.id)
-      .collection("items")
-      .doc(campaignRef.id);
-    fanBatch.set(notifRef, {
-      titleEn,
-      titleBn,
-      bodyEn,
-      bodyBn,
-      category,
-      deepLink,
-      read: false,
-      archived: false,
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+  const delivery = await deliverNoticeToTargets({
+    noticeId: campaignRef.id,
+    titleEn,
+    titleBn,
+    bodyEn,
+    bodyBn,
+    category,
+    deepLink,
+    targetAudience: resolved.audience,
+    targetUserId: resolved.targetUserId,
+    targetUids: resolved.uids,
+    sendFcmPush: true,
+    versionMs: nowMs,
   });
-  await fanBatch.commit();
-
-  // Send FCM push notifications to registered devices
-  const tokensSnap = await db.collection("fcm_installations").limit(500).get();
-  const tokens = tokensSnap.docs
-    .map((d) => String(d.data().token ?? ""))
-    .filter((t) => t.length >= 10);
-
-  let successCount = 0;
-  let failureCount = 0;
-  if (tokens.length > 0) {
-    const fcmRes = await messaging.sendEachForMulticast({
-      tokens,
-      notification: { title: titleEn, body: bodyEn },
-      data: { category, deepLink },
-    });
-    successCount = fcmRes.successCount;
-    failureCount = fcmRes.failureCount;
-  }
 
   await campaignRef.update({
-    deliveredUsers: usersSnap.size,
-    fcmSuccess: successCount,
-    fcmFailure: failureCount,
+    deliveredCount: delivery.deliveredUsers,
+    deliveredUsers: delivery.deliveredUsers,
+    fcmSuccess: delivery.fcmSuccess,
+    fcmFailure: delivery.fcmFailure,
     updatedAt: FieldValue.serverTimestamp(),
   });
 
@@ -1533,10 +1866,15 @@ export const sendPushCampaign = onCall({ region: REGION }, async (request) => {
     action: "SEND_PUSH_CAMPAIGN",
     targetType: "notification",
     targetId: campaignRef.id,
-    details: `Users=${usersSnap.size}, FCM ok=${successCount}, fail=${failureCount}`,
+    details: `Users=${delivery.deliveredUsers}, FCM ok=${delivery.fcmSuccess}, fail=${delivery.fcmFailure}`,
   });
 
-  return { ok: true, campaignId: campaignRef.id, deliveredUsers: usersSnap.size, fcmSuccess: successCount };
+  return {
+    ok: true,
+    campaignId: campaignRef.id,
+    deliveredUsers: delivery.deliveredUsers,
+    fcmSuccess: delivery.fcmSuccess,
+  };
 });
 
 // 15. Coupon Redemption (Strictly non-wagering approved content / fee discount only)
@@ -1713,9 +2051,12 @@ export const updateMyProfile = onCall({ region: REGION }, async (request) => {
 export const registerInstallation = onCall({ region: REGION }, async (request) => {
   const caller = requireAuth(request);
   const data = (request.data ?? {}) as Record<string, unknown>;
-  const installationId = String(data.installationId ?? "").trim();
+  const installationId = String(data.installationId ?? "").trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
   const token = String(data.token ?? "").trim();
   const language = data.language === "bn" ? "bn" : "en";
+  const platform = data.platform === "web" ? "web" : "android";
+  const webPushVapidKey =
+    String(data.webPushVapidKey ?? "").trim() || DEFAULT_WEB_PUSH_VAPID_KEY;
   if (!installationId || token.length < 10) {
     throw new HttpsError("invalid-argument", "Valid installationId and token are required.");
   }
@@ -1723,14 +2064,26 @@ export const registerInstallation = onCall({ region: REGION }, async (request) =
     {
       userId: caller.uid,
       token,
-      platform: "android",
+      platform,
       language,
+      webPushVapidKey,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true }
   );
-  return { ok: true, installationId };
+  await rtdb
+    .ref(`fcm_tokens/${caller.uid}/${installationId}`)
+    .set({
+      userId: caller.uid,
+      token,
+      platform,
+      language,
+      webPushVapidKey,
+      updatedAt: Date.now(),
+    })
+    .catch(() => undefined);
+  return { ok: true, installationId, platform };
 });
 
 export const removeInstallation = onCall({ region: REGION }, async (request) => {
@@ -1743,6 +2096,7 @@ export const removeInstallation = onCall({ region: REGION }, async (request) => 
   if (snap.exists && snap.data()?.userId === caller.uid) {
     await ref.delete();
   }
+  await rtdb.ref(`fcm_tokens/${caller.uid}/${installationId}`).remove().catch(() => undefined);
   return { ok: true };
 });
 
@@ -1750,13 +2104,19 @@ export const publishInAppNotice = onCall({ region: REGION }, async (request) => 
   const caller = requireAuth(request);
   await requireRole(caller, ["admin", "super_admin"]);
   const data = (request.data ?? {}) as Record<string, unknown>;
-  const titleEn = String(data.titleEn ?? "").trim().slice(0, 120);
-  const titleBn = String(data.titleBn ?? "").trim().slice(0, 120) || titleEn;
-  const bodyEn = String(data.bodyEn ?? "").trim().slice(0, 500);
-  const bodyBn = String(data.bodyBn ?? "").trim().slice(0, 500) || bodyEn;
-  const category = String(data.category ?? "announcements").trim();
+  const titleEn = String(data.titleEn ?? "").trim().slice(0, 140);
+  const titleBn = String(data.titleBn ?? "").trim().slice(0, 140) || titleEn;
+  const bodyEn = String(data.bodyEn ?? "").trim().slice(0, 1000);
+  const bodyBn = String(data.bodyBn ?? "").trim().slice(0, 1000) || bodyEn;
+  const category = String(data.category ?? "announcements").trim() || "announcements";
   const deepLink = String(data.deepLink ?? "").trim();
   if (!titleEn || !bodyEn) throw new HttpsError("invalid-argument", "titleEn and bodyEn required.");
+
+  const nowMs = Date.now();
+  const resolved = await resolveTargetUserIds(
+    String(data.targetAudience ?? "all"),
+    String(data.targetUserId ?? "")
+  );
 
   const campaignRef = db.collection("notifications").doc();
   await campaignRef.set({
@@ -1767,30 +2127,448 @@ export const publishInAppNotice = onCall({ region: REGION }, async (request) => 
     category,
     deepLink,
     status: "sent",
-    createdBy: caller.uid,
+    targetAudience: resolved.audience,
+    targetUserId: resolved.targetUserId,
+    scheduledAtMs: 0,
+    sentAtMs: nowMs,
+    deliveredCount: 0,
+    createdBy: caller.email || caller.uid,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
 
-  const usersSnap = await db.collection("users").where("status", "==", "active").limit(500).get();
-  const batch = db.batch();
-  usersSnap.docs.forEach((u) => {
-    const ref = db.collection("user_notifications").doc(u.id).collection("items").doc(campaignRef.id);
-    batch.set(ref, {
+  const delivery = await deliverNoticeToTargets({
+    noticeId: campaignRef.id,
+    titleEn,
+    titleBn,
+    bodyEn,
+    bodyBn,
+    category,
+    deepLink,
+    targetAudience: resolved.audience,
+    targetUserId: resolved.targetUserId,
+    targetUids: resolved.uids,
+    sendFcmPush: false,
+    versionMs: nowMs,
+  });
+
+  await campaignRef.update({
+    deliveredCount: delivery.deliveredUsers,
+    deliveredUsers: delivery.deliveredUsers,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  return { ok: true, noticeId: campaignRef.id, deliveredUsers: delivery.deliveredUsers };
+});
+
+export const publishOrScheduleNotice = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const titleEn = String(data.titleEn ?? "").trim().slice(0, 140);
+  const titleBn = String(data.titleBn ?? "").trim().slice(0, 140) || titleEn;
+  const bodyEn = String(data.bodyEn ?? "").trim().slice(0, 1000);
+  const bodyBn = String(data.bodyBn ?? "").trim().slice(0, 1000) || bodyEn;
+  const category = String(data.category ?? "announcements").trim() || "announcements";
+  const deepLink = String(data.deepLink ?? "").trim();
+  const scheduledAtMs = Number(data.scheduledAtMs ?? 0) || 0;
+
+  if (!titleEn || !bodyEn) {
+    throw new HttpsError("invalid-argument", "titleEn and bodyEn are required.");
+  }
+
+  const resolved = await resolveTargetUserIds(
+    String(data.targetAudience ?? "all"),
+    String(data.targetUserId ?? "")
+  );
+
+  const nowMs = Date.now();
+  const isScheduledFuture = scheduledAtMs > nowMs + 2000;
+  const status = isScheduledFuture ? "scheduled" : "sent";
+  const noticeRef = db.collection("notifications").doc();
+
+  await noticeRef.set({
+    titleEn,
+    titleBn,
+    bodyEn,
+    bodyBn,
+    category,
+    deepLink,
+    status,
+    targetAudience: resolved.audience,
+    targetUserId: resolved.targetUserId,
+    scheduledAtMs: isScheduledFuture ? scheduledAtMs : 0,
+    sentAtMs: isScheduledFuture ? 0 : nowMs,
+    deliveredCount: 0,
+    createdBy: caller.email || caller.uid,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  let deliveredCount = 0;
+  let fcmSuccess = 0;
+  let fcmFailure = 0;
+
+  if (!isScheduledFuture) {
+    const pushSettingsSnap = await db.collection("app_config").doc("push_settings").get().catch(() => null);
+    const pushEnabled = pushSettingsSnap?.exists ? pushSettingsSnap.data()?.pushEnabled !== false : true;
+    const delivery = await deliverNoticeToTargets({
+      noticeId: noticeRef.id,
       titleEn,
       titleBn,
       bodyEn,
       bodyBn,
       category,
       deepLink,
-      read: false,
-      archived: false,
-      createdAt: FieldValue.serverTimestamp(),
+      targetAudience: resolved.audience,
+      targetUserId: resolved.targetUserId,
+      targetUids: resolved.uids,
+      sendFcmPush: pushEnabled,
+      versionMs: nowMs,
+    });
+    deliveredCount = delivery.deliveredUsers;
+    fcmSuccess = delivery.fcmSuccess;
+    fcmFailure = delivery.fcmFailure;
+    await noticeRef.update({
+      deliveredCount,
+      deliveredUsers: deliveredCount,
+      fcmSuccess,
+      fcmFailure,
+      sentAtMs: nowMs,
       updatedAt: FieldValue.serverTimestamp(),
     });
+  }
+
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: isScheduledFuture ? "SCHEDULE_NOTIFICATION" : "PUBLISH_PUSH_NOTIFICATION",
+    targetType: "notification",
+    targetId: noticeRef.id,
+    details: `status=${status}, audience=${resolved.audience}, delivered=${deliveredCount}, fcmOk=${fcmSuccess}`,
   });
-  await batch.commit();
-  return { ok: true, noticeId: campaignRef.id, deliveredUsers: usersSnap.size };
+
+  return {
+    ok: true,
+    id: noticeRef.id,
+    titleEn,
+    titleBn,
+    bodyEn,
+    bodyBn,
+    category,
+    deepLink,
+    status,
+    targetAudience: resolved.audience,
+    targetUserId: resolved.targetUserId,
+    scheduledAtMs: isScheduledFuture ? scheduledAtMs : 0,
+    sentAtMs: isScheduledFuture ? 0 : nowMs,
+    deliveredCount,
+    fcmSuccess,
+    fcmFailure,
+  };
+});
+
+export const editNotice = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const notificationId = String(data.notificationId ?? "").trim();
+  if (!notificationId) {
+    throw new HttpsError("invalid-argument", "notificationId is required.");
+  }
+
+  const ref = db.collection("notifications").doc(notificationId);
+  const existingSnap = await ref.get();
+  if (!existingSnap.exists) {
+    throw new HttpsError("not-found", "Notification not found.");
+  }
+  const existing = existingSnap.data() ?? {};
+
+  const titleEn = String(data.titleEn ?? existing.titleEn ?? "").trim().slice(0, 140);
+  const titleBn = String(data.titleBn ?? existing.titleBn ?? "").trim().slice(0, 140) || titleEn;
+  const bodyEn = String(data.bodyEn ?? existing.bodyEn ?? "").trim().slice(0, 1000);
+  const bodyBn = String(data.bodyBn ?? existing.bodyBn ?? "").trim().slice(0, 1000) || bodyEn;
+  const category = String(data.category ?? existing.category ?? "announcements").trim() || "announcements";
+  const deepLink = String(data.deepLink ?? existing.deepLink ?? "").trim();
+  const forceSendNow = data.forceSendNow === true;
+  const resendPush = data.resendPush === true;
+  const hasScheduledOverride = typeof data.scheduledAtMs === "number" && Number.isFinite(data.scheduledAtMs);
+  const scheduledAtMs = hasScheduledOverride
+    ? Number(data.scheduledAtMs)
+    : Number(existing.scheduledAtMs ?? 0);
+
+  if (!titleEn || !bodyEn) {
+    throw new HttpsError("invalid-argument", "titleEn and bodyEn are required.");
+  }
+
+  const rawAudience = String(data.targetAudience ?? existing.targetAudience ?? "all");
+  const rawTargetUid = String(data.targetUserId ?? existing.targetUserId ?? "");
+  const resolved = await resolveTargetUserIds(rawAudience, rawTargetUid);
+
+  const nowMs = Date.now();
+  const existingStatus = String(existing.status ?? "sent");
+  let nextStatus = existingStatus;
+  if (forceSendNow || resendPush) {
+    nextStatus = "sent";
+  } else if (scheduledAtMs > nowMs + 2000) {
+    nextStatus = "scheduled";
+  } else if (existingStatus === "scheduled" && hasScheduledOverride && scheduledAtMs <= 0) {
+    nextStatus = "sent";
+  }
+
+  const nextScheduledAtMs = nextStatus === "scheduled" ? scheduledAtMs : 0;
+  const nextSentAtMs =
+    nextStatus === "sent"
+      ? forceSendNow || resendPush || !Number(existing.sentAtMs ?? 0)
+        ? nowMs
+        : Number(existing.sentAtMs)
+      : 0;
+
+  await ref.update({
+    titleEn,
+    titleBn,
+    bodyEn,
+    bodyBn,
+    category,
+    deepLink,
+    status: nextStatus,
+    targetAudience: resolved.audience,
+    targetUserId: resolved.targetUserId,
+    scheduledAtMs: nextScheduledAtMs,
+    sentAtMs: nextSentAtMs,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  let deliveredCount = Number(existing.deliveredCount ?? 0);
+  let fcmSuccess = 0;
+  if (nextStatus === "sent") {
+    const pushSettingsSnap = await db.collection("app_config").doc("push_settings").get().catch(() => null);
+    const pushEnabled = pushSettingsSnap?.exists ? pushSettingsSnap.data()?.pushEnabled !== false : true;
+    const shouldPushFcm = pushEnabled && (forceSendNow || resendPush || existingStatus === "scheduled");
+    const delivery = await deliverNoticeToTargets({
+      noticeId: notificationId,
+      titleEn,
+      titleBn,
+      bodyEn,
+      bodyBn,
+      category,
+      deepLink,
+      targetAudience: resolved.audience,
+      targetUserId: resolved.targetUserId,
+      targetUids: resolved.uids,
+      sendFcmPush: shouldPushFcm,
+      versionMs: nowMs,
+    });
+    deliveredCount = delivery.deliveredUsers;
+    fcmSuccess = delivery.fcmSuccess;
+    await ref.update({
+      deliveredCount,
+      deliveredUsers: deliveredCount,
+      ...(shouldPushFcm ? { fcmSuccess: delivery.fcmSuccess, fcmFailure: delivery.fcmFailure } : {}),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  } else {
+    // If rescheduled to future, clear any prior RTDB push event
+    await rtdb.ref(`push_events/${notificationId}`).remove().catch(() => undefined);
+  }
+
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: forceSendNow || resendPush ? "PUSH_NOTIFICATION_NOW" : "EDIT_NOTIFICATION",
+    targetType: "notification",
+    targetId: notificationId,
+    details: `status=${nextStatus}, audience=${resolved.audience}, fcmOk=${fcmSuccess}`,
+  });
+
+  return {
+    ok: true,
+    id: notificationId,
+    titleEn,
+    titleBn,
+    bodyEn,
+    bodyBn,
+    category,
+    deepLink,
+    status: nextStatus,
+    targetAudience: resolved.audience,
+    targetUserId: resolved.targetUserId,
+    scheduledAtMs: nextScheduledAtMs,
+    sentAtMs: nextSentAtMs,
+    deliveredCount,
+  };
+});
+
+export const deleteNotice = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const notificationId = String(data.notificationId ?? "").trim();
+  if (!notificationId) {
+    throw new HttpsError("invalid-argument", "notificationId is required.");
+  }
+
+  const ref = db.collection("notifications").doc(notificationId);
+  const snap = await ref.get();
+  if (snap.exists) {
+    const d = snap.data() ?? {};
+    const targetAudience = String(d.targetAudience ?? "all");
+    const targetUserId = String(d.targetUserId ?? "");
+    const uids =
+      targetAudience === "user" && targetUserId
+        ? [targetUserId]
+        : (await db.collection("users").limit(500).get()).docs.map((u) => u.id);
+
+    for (let i = 0; i < uids.length; i += 400) {
+      const chunk = uids.slice(i, i + 400);
+      const batch = db.batch();
+      chunk.forEach((uid) => {
+        batch.delete(db.collection("user_notifications").doc(uid).collection("items").doc(notificationId));
+      });
+      await batch.commit().catch(() => undefined);
+    }
+    await ref.delete();
+  }
+
+  await rtdb.ref(`push_events/${notificationId}`).remove().catch(() => undefined);
+
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: "DELETE_NOTIFICATION",
+    targetType: "notification",
+    targetId: notificationId,
+    details: "Deleted notification and user inbox copies",
+  });
+
+  return { ok: true, notificationId };
+});
+
+async function dispatchDueScheduledNoticesCore(): Promise<Array<Record<string, unknown>>> {
+  const nowMs = Date.now();
+  const pushSettingsSnap = await db.collection("app_config").doc("push_settings").get().catch(() => null);
+  const pushEnabled = pushSettingsSnap?.exists ? pushSettingsSnap.data()?.pushEnabled !== false : true;
+  const autoDispatch = pushSettingsSnap?.exists ? pushSettingsSnap.data()?.autoDispatchScheduled !== false : true;
+  if (!autoDispatch) return [];
+
+  const scheduledSnap = await db
+    .collection("notifications")
+    .where("status", "==", "scheduled")
+    .limit(50)
+    .get();
+
+  const dueDocs = scheduledSnap.docs.filter((docSnap) => {
+    const schedMs = Number(docSnap.data().scheduledAtMs ?? 0);
+    return schedMs > 0 && schedMs <= nowMs;
+  });
+
+  const dispatched: Array<Record<string, unknown>> = [];
+  for (const docSnap of dueDocs) {
+    const d = docSnap.data();
+    const titleEn = String(d.titleEn ?? "");
+    const titleBn = String(d.titleBn ?? "") || titleEn;
+    const bodyEn = String(d.bodyEn ?? "");
+    const bodyBn = String(d.bodyBn ?? "") || bodyEn;
+    const category = String(d.category ?? "announcements");
+    const deepLink = String(d.deepLink ?? "");
+    const resolved = await resolveTargetUserIds(
+      String(d.targetAudience ?? "all"),
+      String(d.targetUserId ?? "")
+    ).catch(() => ({ audience: "all" as const, targetUserId: "", uids: [] as string[] }));
+
+    const delivery = resolved.uids.length
+      ? await deliverNoticeToTargets({
+          noticeId: docSnap.id,
+          titleEn,
+          titleBn,
+          bodyEn,
+          bodyBn,
+          category,
+          deepLink,
+          targetAudience: resolved.audience,
+          targetUserId: resolved.targetUserId,
+          targetUids: resolved.uids,
+          sendFcmPush: pushEnabled,
+          versionMs: nowMs,
+        })
+      : { deliveredUsers: 0, fcmSuccess: 0, fcmFailure: 0 };
+
+    await docSnap.ref.update({
+      status: "sent",
+      sentAtMs: nowMs,
+      deliveredCount: delivery.deliveredUsers,
+      deliveredUsers: delivery.deliveredUsers,
+      fcmSuccess: delivery.fcmSuccess,
+      fcmFailure: delivery.fcmFailure,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    dispatched.push({
+      id: docSnap.id,
+      titleEn,
+      titleBn,
+      bodyEn,
+      bodyBn,
+      category,
+      deepLink,
+      status: "sent",
+      targetAudience: resolved.audience,
+      targetUserId: resolved.targetUserId,
+      scheduledAtMs: Number(d.scheduledAtMs ?? 0),
+      sentAtMs: nowMs,
+      deliveredCount: delivery.deliveredUsers,
+    });
+  }
+  return dispatched;
+}
+
+export const dispatchDueScheduledNotices = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+  const dispatched = await dispatchDueScheduledNoticesCore();
+  return { ok: true, count: dispatched.length, dispatched };
+});
+
+export const dispatchScheduledNotificationsCron = onSchedule(
+  { schedule: "every 1 minutes", region: REGION },
+  async () => {
+    await dispatchDueScheduledNoticesCore();
+  }
+);
+
+export const savePushConfig = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const webPushVapidKey = String(data.webPushVapidKey ?? "").trim();
+  const pushEnabled = data.pushEnabled !== false;
+  const autoDispatchScheduled = data.autoDispatchScheduled !== false;
+
+  if (webPushVapidKey.length < 20) {
+    throw new HttpsError("invalid-argument", "Invalid Web Push VAPID certificate key.");
+  }
+
+  await db.collection("app_config").doc("push_settings").set(
+    {
+      webPushVapidKey,
+      pushEnabled,
+      autoDispatchScheduled,
+      updatedBy: caller.email || caller.uid,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: "SAVE_PUSH_CONFIG",
+    targetType: "app_config",
+    targetId: "push_settings",
+    details: `pushEnabled=${pushEnabled}, autoDispatch=${autoDispatchScheduled}`,
+  });
+
+  return { ok: true };
 });
 
 export const markNotificationRead = onCall({ region: REGION }, async (request) => {
@@ -1861,7 +2639,9 @@ export const approveQuestionDraft = onCall({ region: REGION }, async (request) =
   const data = (request.data ?? {}) as Record<string, unknown>;
   const questionId = String(data.questionId ?? "").trim();
   const nextStatus =
-    data.status === "archived" || data.action === "reject" ? "archived" : "approved";
+    data.status === "rejected" || data.status === "archived" || data.action === "reject"
+      ? "archived"
+      : "approved";
   if (!questionId) throw new HttpsError("invalid-argument", "questionId is required.");
 
   const qRef = db.collection("questions").doc(questionId);
@@ -2385,6 +3165,8 @@ export const getLeaderboard = onCall({ region: REGION }, async (request) => {
 
   const data = (request.data ?? {}) as Record<string, unknown>;
   const sheetId = typeof data.sheetId === "string" && data.sheetId.trim() ? data.sheetId.trim() : undefined;
+  const subjectId = typeof data.subjectId === "string" && data.subjectId.trim() ? data.subjectId.trim() : undefined;
+  const scope = String(data.scope ?? (sheetId ? "sheet" : "global")).trim().toLowerCase();
   const limit = Math.max(5, Math.min(50, Number(data.limit ?? 25)));
 
   let resultsQuery = db
@@ -2400,11 +3182,27 @@ export const getLeaderboard = onCall({ region: REGION }, async (request) => {
       .limit(200);
   }
   const resultsSnap = await resultsQuery.get().catch(async () => {
-    // Fallback without composite index if needed
     return db.collection("quiz_results").where("published", "==", true).limit(200).get();
   });
 
-  const userIds = Array.from(new Set(resultsSnap.docs.map((d) => String(d.data().userId ?? "")).filter(Boolean)));
+  const nowMs = Date.now();
+  const weeklyCutoff = nowMs - 7 * 24 * 60 * 60 * 1000;
+  const monthlyCutoff = nowMs - 30 * 24 * 60 * 60 * 1000;
+
+  const eligibleDocs = resultsSnap.docs.filter((d) => {
+    const r = d.data();
+    if (r.leaderboardSuspended === true || r.suspendedFromLeaderboard === true) return false;
+    if (subjectId && String(r.subjectId ?? "") !== subjectId) return false;
+    if (scope === "weekly" || scope === "monthly") {
+      const createdTs = r.createdAt as Timestamp | undefined;
+      const ms = createdTs ? createdTs.toMillis() : 0;
+      if (scope === "weekly" && ms < weeklyCutoff) return false;
+      if (scope === "monthly" && ms < monthlyCutoff) return false;
+    }
+    return true;
+  });
+
+  const userIds = Array.from(new Set(eligibleDocs.map((d) => String(d.data().userId ?? "")).filter(Boolean)));
   const userNameMap = new Map<string, string>();
   await Promise.all(
     userIds.slice(0, 100).map(async (uid) => {
@@ -2416,7 +3214,7 @@ export const getLeaderboard = onCall({ region: REGION }, async (request) => {
     })
   );
 
-  const rows = resultsSnap.docs.map((d) => {
+  const rows = eligibleDocs.map((d) => {
     const r = d.data();
     const uid = String(r.userId ?? "");
     return {
@@ -2550,6 +3348,7 @@ export const removeIntegrationSecret = onCall({ region: REGION }, async (request
 interface WalletConfigData {
   walletEnabled: boolean;
   autoVerifyEnabled: boolean;
+  depositMode: "auto" | "manual";
   minDeposit: number;
   maxDeposit: number;
   defaultDepositAmount: number;
@@ -2557,15 +3356,21 @@ interface WalletConfigData {
   maxWithdraw: number;
   quickDepositAmounts: number[];
   providerNumbers: Record<string, string>;
+  methodEnabled: Record<string, boolean>;
 }
 
 async function getWalletConfig(): Promise<WalletConfigData> {
   const snap = await db.collection("app_config").doc("wallet_settings").get();
   const d = snap.exists ? snap.data()! : {};
   const nums = (d.providerNumbers as Record<string, unknown> | undefined) ?? {};
+  const enabledMap = (d.methodEnabled as Record<string, unknown> | undefined) ?? {};
+  const rawMode = String(d.depositMode ?? "").trim().toLowerCase();
+  const autoVerifyEnabled = rawMode === "manual" ? false : rawMode === "auto" ? true : d.autoVerifyEnabled !== false;
+  const depositMode: "auto" | "manual" = autoVerifyEnabled ? "auto" : "manual";
   return {
     walletEnabled: d.walletEnabled !== false,
-    autoVerifyEnabled: d.autoVerifyEnabled !== false,
+    autoVerifyEnabled,
+    depositMode,
     minDeposit: Number(d.minDeposit ?? 20),
     maxDeposit: Number(d.maxDeposit ?? 50000),
     defaultDepositAmount: Number(d.defaultDepositAmount ?? 50),
@@ -2579,6 +3384,12 @@ async function getWalletConfig(): Promise<WalletConfigData> {
       nagad: String(nums.nagad ?? "01712-345678"),
       rocket: String(nums.rocket ?? "01912-3456789"),
       upay: String(nums.upay ?? "01612-345678"),
+    },
+    methodEnabled: {
+      bkash: enabledMap.bkash !== false,
+      nagad: enabledMap.nagad !== false,
+      rocket: enabledMap.rocket !== false,
+      upay: enabledMap.upay !== false,
     },
   };
 }
@@ -2661,9 +3472,22 @@ export const updateWalletConfig = onCall({ region: REGION }, async (request) => 
   const existing = await getWalletConfig();
 
   const rawNums = (data.providerNumbers as Record<string, unknown> | undefined) ?? {};
+  const rawMethods = (data.methodEnabled as Record<string, unknown> | undefined) ?? {};
+  const rawMode = typeof data.depositMode === "string" ? data.depositMode.trim().toLowerCase() : "";
+  const autoVerifyEnabled =
+    rawMode === "manual"
+      ? false
+      : rawMode === "auto"
+      ? true
+      : data.autoVerifyEnabled !== undefined
+      ? data.autoVerifyEnabled === true
+      : existing.autoVerifyEnabled;
+  const depositMode: "auto" | "manual" = autoVerifyEnabled ? "auto" : "manual";
+
   const nextCfg = {
     walletEnabled: data.walletEnabled !== undefined ? data.walletEnabled === true : existing.walletEnabled,
-    autoVerifyEnabled: data.autoVerifyEnabled !== undefined ? data.autoVerifyEnabled === true : existing.autoVerifyEnabled,
+    autoVerifyEnabled,
+    depositMode,
     minDeposit: Math.max(1, Number(data.minDeposit ?? existing.minDeposit)),
     maxDeposit: Math.max(10, Number(data.maxDeposit ?? existing.maxDeposit)),
     defaultDepositAmount: Math.max(1, Number(data.defaultDepositAmount ?? existing.defaultDepositAmount)),
@@ -2677,6 +3501,12 @@ export const updateWalletConfig = onCall({ region: REGION }, async (request) => 
       nagad: String(rawNums.nagad ?? existing.providerNumbers.nagad).trim().slice(0, 30),
       rocket: String(rawNums.rocket ?? existing.providerNumbers.rocket).trim().slice(0, 30),
       upay: String(rawNums.upay ?? existing.providerNumbers.upay).trim().slice(0, 30),
+    },
+    methodEnabled: {
+      bkash: rawMethods.bkash !== undefined ? rawMethods.bkash === true : existing.methodEnabled.bkash,
+      nagad: rawMethods.nagad !== undefined ? rawMethods.nagad === true : existing.methodEnabled.nagad,
+      rocket: rawMethods.rocket !== undefined ? rawMethods.rocket === true : existing.methodEnabled.rocket,
+      upay: rawMethods.upay !== undefined ? rawMethods.upay === true : existing.methodEnabled.upay,
     },
     updatedBy: caller.uid,
     updatedAt: FieldValue.serverTimestamp(),
@@ -2701,7 +3531,7 @@ export const updateWalletConfig = onCall({ region: REGION }, async (request) => 
     action: "UPDATE_WALLET_CONFIG",
     targetType: "app_config",
     targetId: "wallet_settings",
-    details: `autoVerify=${nextCfg.autoVerifyEnabled}, minDep=${nextCfg.minDeposit}, minWd=${nextCfg.minWithdraw}`,
+    details: `mode=${nextCfg.depositMode}, autoVerify=${nextCfg.autoVerifyEnabled}, minDep=${nextCfg.minDeposit}, minWd=${nextCfg.minWithdraw}`,
   });
 
   return { ok: true, config: nextCfg };
@@ -2792,6 +3622,10 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
     throw new HttpsError("invalid-argument", err instanceof Error ? err.message : "Invalid provider or TrxID.");
   }
 
+  if (cfg.methodEnabled[provider] === false) {
+    throw new HttpsError("failed-precondition", `${provider.toUpperCase()} deposits are currently disabled by Admin.`);
+  }
+
   const amount = round2(Number(data.amount ?? 0));
   if (!Number.isFinite(amount) || amount < cfg.minDeposit || amount > cfg.maxDeposit) {
     throw new HttpsError(
@@ -2802,7 +3636,7 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
 
   const senderNumber = String(data.senderNumber ?? "").trim().slice(0, 30);
 
-  // Prevent duplicate TrxID reuse across requests
+  // Prevent duplicate TrxID reuse across active or already-approved requests
   const dupSnap = await db
     .collection("deposit_requests")
     .where("trxId", "==", trxId)
@@ -2818,27 +3652,39 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
 
   const recordId = `${provider}_${trxId}`;
   const autoRecRef = db.collection("auto_payment_records").doc(recordId);
+  const fallbackRecRef = db.collection("auto_payment_records").doc(trxId);
   const walletRef = db.collection("wallet_accounts").doc(caller.uid);
   const reqRef = db.collection("deposit_requests").doc();
+  const receiptId = `RCP-${reqRef.id.slice(0, 8).toUpperCase()}`;
+  const modeAtSubmission: "auto" | "manual" = cfg.autoVerifyEnabled ? "auto" : "manual";
+  const merchantNumber = cfg.providerNumbers[provider] ?? "";
 
-  // Check RTDB fallback auto-payment record too (supports /auto_payments/{provider}_{trxId}, /{provider}/{trxId}, or /{trxId})
+  // Check RTDB gateway nodes when Auto Verify is active (/auto_payments, /Auto Pay, /sms_inbox)
   let rtdbMatch: { amount?: number; status?: string; provider?: string } | null = null;
   let matchedRtdbPath = `auto_payments/${recordId}`;
+  let matchedSourceLabel = "auto_record";
   if (cfg.autoVerifyEnabled) {
-    const candidatePaths = [
-      `auto_payments/${recordId}`,
-      `auto_payments/${provider}/${trxId}`,
-      `auto_payments/${trxId}`,
+    const candidatePaths: Array<{ path: string; source: string }> = [
+      { path: `auto_payments/${recordId}`, source: "rtdb_auto_pay" },
+      { path: `auto_payments/${provider}/${trxId}`, source: "rtdb_auto_pay" },
+      { path: `auto_payments/${trxId}`, source: "rtdb_auto_pay" },
+      { path: `Auto Pay/${recordId}`, source: "rtdb_auto_pay" },
+      { path: `Auto Pay/${provider}/${trxId}`, source: "rtdb_auto_pay" },
+      { path: `Auto Pay/${trxId}`, source: "rtdb_auto_pay" },
+      { path: `sms_inbox/${recordId}`, source: "sms_inbox" },
+      { path: `sms_inbox/${provider}/${trxId}`, source: "sms_inbox" },
+      { path: `sms_inbox/${trxId}`, source: "sms_inbox" },
     ];
-    for (const path of candidatePaths) {
+    for (const candidate of candidatePaths) {
       try {
-        const rSnap = await rtdb.ref(path).once("value");
+        const rSnap = await rtdb.ref(candidate.path).once("value");
         if (rSnap.exists()) {
           const val = rSnap.val() as { amount?: number; status?: string; provider?: string };
           const rProv = String(val?.provider ?? provider).trim().toLowerCase();
-          if (val?.status === "unused" && (!val?.provider || rProv === provider)) {
+          if ((val?.status ?? "unused") === "unused" && (!val?.provider || rProv === provider)) {
             rtdbMatch = val;
-            matchedRtdbPath = path;
+            matchedRtdbPath = candidate.path;
+            matchedSourceLabel = candidate.source;
             break;
           }
         }
@@ -2849,22 +3695,30 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
   }
 
   const result = await db.runTransaction(async (tx) => {
-    const [autoSnap, walletSnap] = await Promise.all([tx.get(autoRecRef), tx.get(walletRef)]);
+    const [autoSnap, fallbackSnap, walletSnap] = await Promise.all([
+      tx.get(autoRecRef),
+      tx.get(fallbackRecRef),
+      tx.get(walletRef),
+    ]);
 
-    const fsMatchData = autoSnap.exists ? autoSnap.data()! : null;
+    const activeAutoSnap = autoSnap.exists ? autoSnap : fallbackSnap.exists ? fallbackSnap : null;
+    const fsMatchData = activeAutoSnap ? activeAutoSnap.data()! : null;
+    const fsProvMatches = !fsMatchData?.provider || String(fsMatchData.provider).trim().toLowerCase() === provider;
     const fsMatches =
       cfg.autoVerifyEnabled &&
       fsMatchData &&
+      fsProvMatches &&
       fsMatchData.status === "unused" &&
       Math.abs(Number(fsMatchData.amount ?? 0) - amount) < 0.01;
     const rMatches =
       cfg.autoVerifyEnabled &&
-      !fsMatchData &&
+      !fsMatches &&
       rtdbMatch &&
-      rtdbMatch.status === "unused" &&
+      (rtdbMatch.status ?? "unused") === "unused" &&
       Math.abs(Number(rtdbMatch.amount ?? 0) - amount) < 0.01;
 
     if (fsMatches || rMatches) {
+      const verificationSource = fsMatches ? "auto_record" : matchedSourceLabel;
       const wData = walletSnap.exists ? walletSnap.data()! : {};
       const nextBalances = computeDepositCredit({
         addMoneyBalance: Number(wData.addMoneyBalance ?? 0),
@@ -2874,8 +3728,8 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
         maxDeposit: cfg.maxDeposit,
       });
 
-      if (fsMatchData) {
-        tx.update(autoRecRef, {
+      if (fsMatches && activeAutoSnap) {
+        tx.update(activeAutoSnap.ref, {
           status: "claimed",
           claimedBy: caller.uid,
           claimedRequestId: reqRef.id,
@@ -2887,6 +3741,7 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
           trxId,
           amount,
           status: "claimed",
+          source: verificationSource,
           claimedBy: caller.uid,
           claimedRequestId: reqRef.id,
           claimedAt: FieldValue.serverTimestamp(),
@@ -2908,37 +3763,50 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
       );
 
       tx.set(reqRef, {
+        receiptId,
         userId: caller.uid,
         userEmail: caller.email,
         provider,
         amount,
         trxId,
         senderNumber,
-        merchantNumber: cfg.providerNumbers[provider] ?? "",
+        merchantNumber,
+        modeAtSubmission,
+        verificationSource,
         status: "approved",
         autoVerified: true,
         verifiedBy: "firebase_auto",
+        adminNote: "Auto-verified via Firebase gateway match",
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
 
       const txRef = db.collection("wallet_transactions").doc(`dep_${reqRef.id}`);
       tx.set(txRef, {
+        receiptId,
         userId: caller.uid,
         type: "deposit",
         direction: "credit",
         amount,
         provider,
         trxId,
+        senderNumber,
+        merchantNumber,
+        modeAtSubmission,
+        verificationSource,
         titleEn: `Add Money (${provider.toUpperCase()})`,
         titleBn: `অ্যাড মানি (${provider.toUpperCase()})`,
         status: "completed",
         refId: reqRef.id,
+        adminNote: "Auto-verified via Firebase gateway match",
         balanceAfter: nextBalances.totalBalance,
         createdAt: FieldValue.serverTimestamp(),
       });
 
       return {
+        receiptId,
+        modeAtSubmission,
+        verificationSource,
         status: "approved",
         autoVerified: true,
         newBalance: nextBalances.totalBalance,
@@ -2947,16 +3815,23 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
     }
 
     tx.set(reqRef, {
+      receiptId,
       userId: caller.uid,
       userEmail: caller.email,
       provider,
       amount,
       trxId,
       senderNumber,
-      merchantNumber: cfg.providerNumbers[provider] ?? "",
+      merchantNumber,
+      modeAtSubmission,
+      verificationSource: "manual_review",
       status: "pending",
       autoVerified: false,
       verifiedBy: "",
+      adminNote:
+        modeAtSubmission === "auto"
+          ? "Awaiting gateway SMS match or admin confirmation"
+          : "Submitted for manual admin verification",
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
@@ -2964,6 +3839,9 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
     const curTotal = Number(walletSnap.exists ? walletSnap.data()?.totalBalance ?? 0 : 0);
     const curAdd = Number(walletSnap.exists ? walletSnap.data()?.addMoneyBalance ?? 0 : 0);
     return {
+      receiptId,
+      modeAtSubmission,
+      verificationSource: "manual_review",
       status: "pending",
       autoVerified: false,
       newBalance: curTotal,
@@ -2995,6 +3873,8 @@ export const submitDepositRequest = onCall({ region: REGION }, async (request) =
     amount,
     provider,
     trxId,
+    merchantNumber,
+    senderNumber,
     ...result,
   };
 });
@@ -3024,6 +3904,10 @@ export const reviewDepositRequest = onCall({ region: REGION }, async (request) =
     const amount = round2(Number(reqData.amount ?? 0));
     const provider = String(reqData.provider ?? "bkash");
     const trxId = String(reqData.trxId ?? "");
+    const receiptId = String(reqData.receiptId ?? `RCP-${requestId.slice(0, 8).toUpperCase()}`);
+    const senderNumber = String(reqData.senderNumber ?? "");
+    const merchantNumber = String(reqData.merchantNumber ?? "");
+    const modeAtSubmission = String(reqData.modeAtSubmission ?? "manual");
 
     if (action === "approve") {
       const wRef = db.collection("wallet_accounts").doc(userId);
@@ -3049,23 +3933,32 @@ export const reviewDepositRequest = onCall({ region: REGION }, async (request) =
         },
         { merge: true }
       );
+      const resolvedNote = adminNote || "Approved by admin";
       tx.update(reqRef, {
+        receiptId,
+        verificationSource: "manual_admin",
         status: "approved",
         verifiedBy: caller.uid,
-        adminNote: adminNote || "Approved by admin",
+        adminNote: resolvedNote,
         updatedAt: FieldValue.serverTimestamp(),
       });
       tx.set(db.collection("wallet_transactions").doc(`dep_${requestId}`), {
+        receiptId,
         userId,
         type: "deposit",
         direction: "credit",
         amount,
         provider,
         trxId,
+        senderNumber,
+        merchantNumber,
+        modeAtSubmission,
+        verificationSource: "manual_admin",
         titleEn: `Add Money (${provider.toUpperCase()})`,
         titleBn: `অ্যাড মানি (${provider.toUpperCase()})`,
         status: "completed",
         refId: requestId,
+        adminNote: resolvedNote,
         balanceAfter: nextBalances.totalBalance,
         createdAt: FieldValue.serverTimestamp(),
       });
@@ -3073,6 +3966,8 @@ export const reviewDepositRequest = onCall({ region: REGION }, async (request) =
     }
 
     tx.update(reqRef, {
+      receiptId,
+      verificationSource: "manual_admin",
       status: "rejected",
       verifiedBy: caller.uid,
       adminNote: adminNote || "Transaction could not be matched",
@@ -4358,3 +5253,158 @@ export const adminUpdatePublicSettings = onCall({ region: REGION }, async (reque
 
   return { ok: true };
 });
+
+// 33. Save Auth (Login / Register) Hero Slider Settings
+export const saveLoginSliderSettings = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin", "quiz_editor"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+
+  const rawInterval = Number(data.intervalSeconds ?? 5);
+  const intervalSeconds = Number.isFinite(rawInterval) ? Math.min(15, Math.max(2, Math.round(rawInterval))) : 5;
+  const rawEffect = String(data.transitionEffect ?? "slide").trim().toLowerCase();
+  const transitionEffect = rawEffect === "fade" ? "fade" : "slide";
+
+  const payload = {
+    enabled: data.enabled !== false,
+    showOnLogin: data.showOnLogin !== false,
+    showOnRegister: data.showOnRegister !== false,
+    autoPlay: data.autoPlay !== false,
+    intervalSeconds,
+    transitionEffect,
+    swipeEnabled: data.swipeEnabled !== false,
+    showIndicators: data.showIndicators !== false,
+    infiniteLoop: data.infiniteLoop !== false,
+    updatedBy: caller.uid,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+
+  await db.collection("app_config").doc("login_slider_settings").set(payload, { merge: true });
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: "UPDATE_LOGIN_SLIDER_SETTINGS",
+    targetType: "app_config",
+    targetId: "login_slider_settings",
+    details: JSON.stringify({ ...payload, updatedAt: undefined }),
+  });
+
+  return { ok: true, settings: payload };
+});
+
+// 34. V8 Branding Config (app_config/branding)
+export const saveBrandingConfig = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const payload = {
+    appDisplayName: String(data.appDisplayName ?? "Online Quiz System").trim().slice(0, 80),
+    brandName: String(data.brandName ?? "Online Quiz").trim().slice(0, 80),
+    logoUrl: String(data.logoUrl ?? "").trim().slice(0, 1000),
+    ownerName: String(data.ownerName ?? "").trim().slice(0, 120),
+    organizationName: String(data.organizationName ?? "").trim().slice(0, 160),
+    address: String(data.address ?? "").trim().slice(0, 300),
+    contactPhone: String(data.contactPhone ?? "").trim().slice(0, 40),
+    contactEmail: String(data.contactEmail ?? "").trim().slice(0, 120),
+    websiteUrl: String(data.websiteUrl ?? "").trim().slice(0, 300),
+    supportUrl: String(data.supportUrl ?? "").trim().slice(0, 300),
+    termsUrl: String(data.termsUrl ?? "").trim().slice(0, 300),
+    privacyUrl: String(data.privacyUrl ?? "").trim().slice(0, 300),
+    reportHeader: String(data.reportHeader ?? "Official Examination Performance Report").trim().slice(0, 200),
+    reportFooter: String(data.reportFooter ?? "Verified by Online Quiz System").trim().slice(0, 200),
+    defaultLanguage: String(data.defaultLanguage ?? "en") === "bn" ? "bn" : "en",
+    versionCode: Math.max(1, Number(data.versionCode ?? 1)),
+    updatedBy: caller.uid,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  await db.collection("app_config").doc("branding").set(payload, { merge: true });
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: "UPDATE_BRANDING_CONFIG",
+    targetType: "app_config",
+    targetId: "branding",
+    details: `${payload.brandName} / ${payload.organizationName}`,
+  });
+  return { ok: true };
+});
+
+// 35. V8 Feature Flags & Version Policy (app_config/feature_flags + public_settings sync)
+export const saveFeatureFlagsConfig = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const payload = {
+    aiEnabled: data.aiEnabled !== false,
+    leaderboardEnabled: data.leaderboardEnabled !== false,
+    savedQuestionsEnabled: data.savedQuestionsEnabled !== false,
+    achievementsEnabled: data.achievementsEnabled !== false,
+    manualPaymentEnabled: data.manualPaymentEnabled !== false,
+    autoPaymentEnabled: data.autoPaymentEnabled !== false,
+    screenProtectionDefault: data.screenProtectionDefault !== false,
+    watermarkDefault: data.watermarkDefault !== false,
+    reportDownloadDefault: data.reportDownloadDefault !== false,
+    requirePhoneOnRegister: data.requirePhoneOnRegister === true,
+    minVersionCode: Math.max(1, Number(data.minVersionCode ?? 1)),
+    latestVersionCode: Math.max(1, Number(data.latestVersionCode ?? 1)),
+    forceUpdate: data.forceUpdate === true,
+    updateMessageEn: String(data.updateMessageEn ?? "").trim().slice(0, 400),
+    updateMessageBn: String(data.updateMessageBn ?? "").trim().slice(0, 400),
+    updateUrl: String(data.updateUrl ?? "").trim().slice(0, 500),
+    updatedBy: caller.uid,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  await Promise.all([
+    db.collection("app_config").doc("feature_flags").set(payload, { merge: true }),
+    db.collection("app_config").doc("public_settings").set(
+      {
+        leaderboardEnabled: payload.leaderboardEnabled,
+        minVersionCode: payload.minVersionCode,
+        latestVersionCode: payload.latestVersionCode,
+        forceUpdate: payload.forceUpdate,
+        updateMessageEn: payload.updateMessageEn,
+        updateMessageBn: payload.updateMessageBn,
+        updateUrl: payload.updateUrl,
+        requirePhoneOnRegister: payload.requirePhoneOnRegister,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    ),
+  ]);
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: "UPDATE_FEATURE_FLAGS",
+    targetType: "app_config",
+    targetId: "feature_flags",
+    details: JSON.stringify({ ...payload, updatedAt: undefined }),
+  });
+  return { ok: true };
+});
+
+// 36. V8 Leaderboard Result Moderation
+export const moderateLeaderboardResult = onCall({ region: REGION }, async (request) => {
+  const caller = requireAuth(request);
+  await requireRole(caller, ["admin", "super_admin", "moderator"]);
+  const data = (request.data ?? {}) as Record<string, unknown>;
+  const resultId = String(data.resultId ?? "").trim();
+  const suspended = data.suspended === true;
+  const reason = String(data.reason ?? "").trim().slice(0, 300);
+  if (!resultId) throw new HttpsError("invalid-argument", "resultId is required.");
+
+  await db.collection("quiz_results").doc(resultId).update({
+    leaderboardSuspended: suspended,
+    moderationReason: reason,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    action: suspended ? "SUSPEND_LEADERBOARD_RESULT" : "RESTORE_LEADERBOARD_RESULT",
+    targetType: "quiz_result",
+    targetId: resultId,
+    details: reason || (suspended ? "Suspended from leaderboard" : "Restored to leaderboard"),
+  });
+  return { ok: true, resultId, suspended };
+});
+

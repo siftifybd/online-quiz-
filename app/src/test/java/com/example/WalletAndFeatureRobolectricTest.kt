@@ -4,12 +4,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import com.example.core.common.NoInternetBlockingScreen
 import com.example.core.common.UiState
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.EnglishStrings
@@ -20,10 +24,12 @@ import com.example.core.theme.OnlineQuizTheme
 import com.example.data.model.AppPublicConfig
 import com.example.data.model.BannerItem
 import com.example.data.model.DepositRequest
+import com.example.data.model.LoginSliderSettings
 import com.example.data.model.QuizSheet
 import com.example.data.model.WalletAccount
 import com.example.data.model.WalletConfig
 import com.example.data.model.WalletTransaction
+import com.example.data.model.WithdrawalRequest
 import com.example.data.remote.DepositSubmissionResult
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -40,6 +46,7 @@ import com.example.feature.admin.AdminPanelScreen
 import com.example.feature.auth.AuthUiState
 import com.example.feature.auth.LoginScreen
 import com.example.feature.auth.RegisterScreen
+import com.example.feature.explore.ExploreScreen
 import com.example.feature.explore.QuizDetailScreen
 import com.example.feature.home.HomeScreen
 import com.example.feature.profile.ProfileScreen
@@ -331,6 +338,7 @@ class WalletAndFeatureRobolectricTest {
             }
         }
 
+        composeRule.onNodeWithTag("admin_tab_0").performScrollTo().performClick()
         composeRule.onNodeWithText("TrxID: TRX123 • student@test.com").assertIsDisplayed()
         composeRule.onNodeWithTag("admin_tab_4").performScrollTo().performClick()
         composeRule.onNodeWithTag("admin_grant_email_input").performScrollTo().performTextInput("newadmin@onlinequiz.com")
@@ -706,5 +714,252 @@ class WalletAndFeatureRobolectricTest {
         assertEquals("••••9876", SecureApiKeyStore.maskedHint("AIzaTestKey9876"))
         SecureApiKeyStore.removeKey(null, "gemini")
         assertNull(SecureApiKeyStore.getKey(null, "gemini"))
+    }
+
+    @Test
+    fun `no internet blocking screen displays notice and triggers retry and settings callbacks`() {
+        var retried = false
+        var openedSettings = false
+
+        composeRule.setContent {
+            OnlineQuizTheme {
+                CompositionLocalProvider(
+                    LocalAppLanguage provides AppLanguage.ENGLISH,
+                    LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)
+                ) {
+                    NoInternetBlockingScreen(
+                        onRetry = { retried = true },
+                        onOpenInternetSettings = { openedSettings = true }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("no_internet_gate_screen").assertIsDisplayed()
+        composeRule.onNodeWithText(EnglishStrings.noInternetTitle).assertIsDisplayed()
+        composeRule.onNodeWithTag("retry_internet_btn").performClick()
+        assertTrue(retried)
+        composeRule.onNodeWithTag("open_wifi_settings_btn").performClick()
+        assertTrue(openedSettings)
+    }
+
+    @Test
+    fun `login screen hides auth hero slider when loginSliderSettings disabled`() {
+        val banners = listOf(
+            BannerItem(id = "b1", titleEn = "Hidden Slide", placement = "auth", active = true)
+        )
+
+        composeRule.setContent {
+            OnlineQuizTheme {
+                CompositionLocalProvider(
+                    LocalAppLanguage provides AppLanguage.ENGLISH,
+                    LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)
+                ) {
+                    LoginScreen(
+                        uiState = AuthUiState(),
+                        authBanners = banners,
+                        loginSliderSettings = LoginSliderSettings(enabled = false, showOnLogin = true),
+                        onSelectLanguage = {},
+                        onEmailChanged = {},
+                        onPasswordChanged = {},
+                        onTogglePasswordVisibility = {},
+                        onRememberMeChanged = {},
+                        onForgotPasswordClick = {},
+                        onLoginClick = {},
+                        onGoogleClick = {},
+                        onFacebookClick = {},
+                        onGithubClick = {},
+                        onNavigateToRegister = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onAllNodesWithTag("auth_hero_slider").assertCountEquals(0)
+    }
+
+    @Test
+    fun `wallet screen opens payment receipt dialog on transaction tap and shows manual mode plus disabled method`() {
+        val walletCfg = WalletConfig(
+            walletEnabled = true,
+            autoVerifyEnabled = false,
+            depositMode = "manual",
+            methodEnabled = mapOf("bkash" to true, "nagad" to true, "rocket" to true, "upay" to false),
+            providerNumbers = mapOf("bkash" to "01812-345678")
+        )
+        val txs = listOf(
+            WalletTransaction(
+                id = "t_rcp",
+                userId = "u1",
+                type = "deposit",
+                direction = "credit",
+                amount = 150.0,
+                provider = "bkash",
+                trxId = "BK7788",
+                receiptId = "RCP-7788",
+                modeAtSubmission = "manual",
+                verificationSource = "manual_admin",
+                titleEn = "Wallet Add Money",
+                status = "completed"
+            )
+        )
+
+        composeRule.setContent {
+            OnlineQuizTheme {
+                CompositionLocalProvider(
+                    LocalAppLanguage provides AppLanguage.ENGLISH,
+                    LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)
+                ) {
+                    WalletScreen(
+                        ledgerState = UiState.Success(emptyList()),
+                        publicConfig = AppPublicConfig(walletEnabled = true),
+                        userDisplayName = "Apon Rahman",
+                        walletConfig = walletCfg,
+                        walletAccount = WalletAccount(id = "u1", userId = "u1", totalBalance = 150.0),
+                        walletTransactions = txs,
+                        isBusy = false,
+                        onBack = {},
+                        onRedeemCoupon = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("home_tx_t_rcp"))
+        composeRule.onNodeWithTag("home_tx_t_rcp").performClick()
+        composeRule.onNodeWithTag("payment_receipt_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("RCP-7788").assertIsDisplayed()
+        composeRule.onNodeWithTag("receipt_dialog_confirm_btn").performClick()
+
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("wallet_add_money_btn"))
+        composeRule.onNodeWithTag("wallet_add_money_btn").performClick()
+        composeRule.onNodeWithTag("deposit_mode_banner").assertIsDisplayed()
+        composeRule.onNodeWithText(EnglishStrings.manualModeLabel).assertIsDisplayed()
+        composeRule.onNodeWithTag("deposit_method_upay").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(EnglishStrings.methodDisabledMsg).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `admin overview icon grid navigates directly to settings tab via settings logo tile`() {
+        composeRule.setContent {
+            OnlineQuizTheme {
+                CompositionLocalProvider(
+                    LocalAppLanguage provides AppLanguage.ENGLISH,
+                    LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)
+                ) {
+                    AdminPanelScreen(
+                        publicConfig = AppPublicConfig(),
+                        walletConfig = WalletConfig(),
+                        deposits = emptyList(),
+                        withdrawals = emptyList(),
+                        autoPayments = emptyList(),
+                        banners = emptyList(),
+                        backups = emptyList(),
+                        integrations = emptyList(),
+                        isBusy = false,
+                        onReviewDeposit = { _, _, _ -> },
+                        onReviewWithdrawal = { _, _, _ -> },
+                        onSaveWalletConfig = { _, _, _, _, _, _, _, _ -> },
+                        onAddAutoPayRecord = { _, _, _, _ -> },
+                        onCreateBanner = { _, _, _, _, _, _, _, _ -> },
+                        onDeleteBanner = {},
+                        onGrantAdminByEmail = { _, _ -> },
+                        onConfigureBackup = { _, _ -> },
+                        onRunBackupSync = {},
+                        onTestOrSaveIntegration = { _, _ -> },
+                        onRemoveIntegration = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("admin_overview_btn").performClick()
+        composeRule.onNodeWithTag("admin_dashboard_grid").assertIsDisplayed()
+        composeRule.onNodeWithTag("admin_quick_action_9").performScrollTo().performClick()
+        composeRule.onNodeWithTag("admin_save_app_settings_btn").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `admin withdrawal approved filter shows both completed and approved statuses`() {
+        composeRule.setContent {
+            OnlineQuizTheme {
+                CompositionLocalProvider(
+                    LocalAppLanguage provides AppLanguage.ENGLISH,
+                    LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)
+                ) {
+                    AdminPanelScreen(
+                        publicConfig = AppPublicConfig(),
+                        walletConfig = WalletConfig(),
+                        deposits = emptyList(),
+                        withdrawals = listOf(
+                            WithdrawalRequest(
+                                id = "wd_completed",
+                                userId = "u1",
+                                userEmail = "u1@test.com",
+                                provider = "bkash",
+                                amount = 250.0,
+                                accountNumber = "01711111111",
+                                status = "completed"
+                            ),
+                            WithdrawalRequest(
+                                id = "wd_pending",
+                                userId = "u2",
+                                userEmail = "u2@test.com",
+                                provider = "nagad",
+                                amount = 150.0,
+                                accountNumber = "01822222222",
+                                status = "pending"
+                            )
+                        ),
+                        autoPayments = emptyList(),
+                        banners = emptyList(),
+                        backups = emptyList(),
+                        integrations = emptyList(),
+                        isBusy = false,
+                        onReviewDeposit = { _, _, _ -> },
+                        onReviewWithdrawal = { _, _, _ -> },
+                        onSaveWalletConfig = { _, _, _, _, _, _, _, _ -> },
+                        onAddAutoPayRecord = { _, _, _, _ -> },
+                        onCreateBanner = { _, _, _, _, _, _, _, _ -> },
+                        onDeleteBanner = {},
+                        onGrantAdminByEmail = { _, _ -> },
+                        onConfigureBackup = { _, _ -> },
+                        onRunBackupSync = {},
+                        onTestOrSaveIntegration = { _, _ -> },
+                        onRemoveIntegration = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("admin_tab_1").performScrollTo().performClick()
+        composeRule.onNodeWithText("APPROVED").performScrollTo().performClick()
+        composeRule.onNodeWithTag("admin_wd_wd_completed").performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithTag("admin_wd_wd_pending").assertCountEquals(0)
+    }
+
+    @Test
+    fun `explore screen error state card invokes onRetry callback`() {
+        var retried = false
+        composeRule.setContent {
+            OnlineQuizTheme {
+                CompositionLocalProvider(
+                    LocalAppLanguage provides AppLanguage.ENGLISH,
+                    LocalAppStrings provides stringsFor(AppLanguage.ENGLISH)
+                ) {
+                    ExploreScreen(
+                        subjectsState = UiState.Success(emptyList()),
+                        sheetsState = UiState.Error("Network timeout"),
+                        initialSubjectId = null,
+                        onSelectQuiz = {},
+                        onLookupByCode = {},
+                        onRetry = { retried = true }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText(EnglishStrings.retry).performScrollTo().performClick()
+        assertTrue(retried)
     }
 }

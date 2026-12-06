@@ -33,6 +33,7 @@ export const ADMIN_NAV_ITEMS: NavItemDef[] = [
   { id: "rewards", group: "ops", labelEn: "Learning Points & Packs", labelBn: "লার্নিং পয়েন্ট ও প্যাক" },
   { id: "wallet_finance", group: "ops", labelEn: "Wallet & Finance (৳)", labelBn: "ওয়ালেট ও ফিন্যান্স (৳)" },
   { id: "coupons", group: "ops", labelEn: "Coupon Management", labelBn: "কুপন ব্যবস্থাপনা" },
+  { id: "lookup_moderation", group: "ops", labelEn: "Lookup & Moderation", labelBn: "লুকআপ ও মডারেশন" },
   { id: "banners", group: "ops", labelEn: "Sliders (Home & Auth)", labelBn: "স্লাইডার (হোম ও লগইন)" },
 
   // UI, Comms & System (21-34)
@@ -47,6 +48,7 @@ export const ADMIN_NAV_ITEMS: NavItemDef[] = [
   { id: "security", group: "system", labelEn: "Security Centre", labelBn: "সিকিউরিটি সেন্টার" },
   { id: "audit_logs", group: "system", labelEn: "Audit Logs", labelBn: "অডিট লগ" },
   { id: "app_config", group: "system", labelEn: "App Configuration", labelBn: "অ্যাপ কনফিগারেশন" },
+  { id: "branding_flags", group: "system", labelEn: "Branding & Feature Flags", labelBn: "ব্র্যান্ডিং ও ফিচার ফ্ল্যাগ" },
   { id: "legal", group: "system", labelEn: "Legal / Help Content", labelBn: "আইনগত / সহায়তা তথ্য" },
   { id: "maintenance", group: "system", labelEn: "Maintenance Mode", labelBn: "মেইনটেন্যান্স মোড" },
   { id: "admin_profile", group: "system", labelEn: "Admin Profile / Logout", labelBn: "অ্যাডমিন প্রোফাইল / লগআউট" },

@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.LocalAppLanguage
 import com.example.core.localization.bilingualText
@@ -92,8 +93,10 @@ import com.example.core.localization.strings
 import com.example.core.theme.AcademicDisplayFont
 import com.example.core.theme.LocalReduceMotion
 import com.example.data.model.BannerItem
+import com.example.data.model.LoginSliderSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 enum class SocialBrand { GOOGLE, FACEBOOK, GITHUB }
 
@@ -614,7 +617,8 @@ fun AuthHeroSlider(
     banners: List<BannerItem>,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    isRegister: Boolean = false
+    isRegister: Boolean = false,
+    sliderSettings: LoginSliderSettings = LoginSliderSettings()
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
@@ -629,13 +633,31 @@ fun AuthHeroSlider(
         compact -> 144.dp
         else -> 178.dp
     }
+    val intervalMs = sliderSettings.intervalSeconds.coerceIn(2, 15) * 1000L
 
-    LaunchedEffect(pageCount, reduceMotion) {
-        if (pageCount > 1 && !reduceMotion) {
+    LaunchedEffect(
+        pageCount,
+        reduceMotion,
+        sliderSettings.autoPlay,
+        intervalMs,
+        sliderSettings.infiniteLoop,
+        sliderSettings.transitionEffect
+    ) {
+        if (pageCount > 1 && sliderSettings.autoPlay && !reduceMotion) {
             while (true) {
-                delay(4200L)
-                val next = (pagerState.currentPage + 1) % pageCount
-                pagerState.animateScrollToPage(next)
+                delay(intervalMs)
+                val current = pagerState.currentPage
+                val next = if (current + 1 < pageCount) {
+                    current + 1
+                } else if (sliderSettings.infiniteLoop) {
+                    0
+                } else {
+                    break
+                }
+                pagerState.animateScrollToPage(
+                    page = next,
+                    animationSpec = tween(durationMillis = if (sliderSettings.transitionEffect == "fade") 550 else 420)
+                )
             }
         }
     }
@@ -654,8 +676,20 @@ fun AuthHeroSlider(
         ) {
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = sliderSettings.swipeEnabled,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
+                val fadeAlpha = if (sliderSettings.transitionEffect == "fade") {
+                    val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                    (1f - abs(pageOffset)).coerceIn(0.1f, 1f)
+                } else {
+                    1f
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = fadeAlpha }
+                ) {
                 if (remoteSlides.isNotEmpty()) {
                     val item = remoteSlides[page]
                     val title = bilingualText(item.titleEn, item.titleBn, lang).first
@@ -930,27 +964,30 @@ fun AuthHeroSlider(
                         }
                     }
                 }
+                }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        if (sliderSettings.showIndicators && pageCount > 1) {
+            Spacer(Modifier.height(8.dp))
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            repeat(pageCount) { idx ->
-                val selected = pagerState.currentPage == idx
-                Box(
-                    modifier = Modifier
-                        .width(if (selected) 22.dp else 7.dp)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(if (selected) AuthPalette.GoldAccent else Color.White.copy(alpha = 0.40f))
-                        .clickable {
-                            scope.launch { pagerState.animateScrollToPage(idx) }
-                        }
-                )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(pageCount) { idx ->
+                    val selected = pagerState.currentPage == idx
+                    Box(
+                        modifier = Modifier
+                            .width(if (selected) 22.dp else 7.dp)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (selected) AuthPalette.GoldAccent else Color.White.copy(alpha = 0.40f))
+                            .clickable(enabled = sliderSettings.swipeEnabled) {
+                                scope.launch { pagerState.animateScrollToPage(idx) }
+                            }
+                    )
+                }
             }
         }
     }

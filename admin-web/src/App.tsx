@@ -7,6 +7,7 @@ import {
   BOOTSTRAP_SUPER_ADMIN_EMAIL,
   db,
   googleProvider,
+  listenForegroundWebPush,
 } from "./firebase";
 import { ADMIN_NAV_ITEMS, Lang, UI_TEXT } from "./i18n";
 import {
@@ -33,6 +34,7 @@ import {
   CouponsSection,
   LeaderboardSection,
   LiveMonitorSection,
+  LookupAndModerationSection,
   NotificationsSection,
   RegradingSection,
   ResultsAndRegradeSection,
@@ -43,6 +45,7 @@ import {
 import {
   AppConfigSection,
   AuditLogsSection,
+  BrandingAndFlagsSection,
   DiagnosticsSection,
   HomeLayoutBuilderSection,
   IntegrationsSection,
@@ -94,6 +97,8 @@ export default function App() {
   const [pointsLedger, setPointsLedger] = useState<Record<string, any>[]>([]);
   const [aiJobs, setAiJobs] = useState<Record<string, any>[]>([]);
   const [notifications, setNotifications] = useState<Record<string, any>[]>([]);
+  const [fcmInstallations, setFcmInstallations] = useState<Record<string, any>[]>([]);
+  const [pushConfig, setPushConfig] = useState<Record<string, any>>({});
   const [reports, setReports] = useState<Record<string, any>[]>([]);
   const [auditLogs, setAuditLogs] = useState<Record<string, any>[]>([]);
   const [integrations, setIntegrations] = useState<Record<string, any>[]>([]);
@@ -102,10 +107,14 @@ export default function App() {
   const [themeConfigs, setThemeConfigs] = useState<Record<string, any>[]>([]);
   const [publicConfig, setPublicConfig] = useState<Record<string, any>>({});
   const [walletConfig, setWalletConfig] = useState<Record<string, any>>({});
+  const [loginSliderSettings, setLoginSliderSettings] = useState<Record<string, any>>({});
   const [depositRequests, setDepositRequests] = useState<Record<string, any>[]>([]);
   const [withdrawalRequests, setWithdrawalRequests] = useState<Record<string, any>[]>([]);
   const [autoPaymentRecords, setAutoPaymentRecords] = useState<Record<string, any>[]>([]);
   const [systemBackups, setSystemBackups] = useState<Record<string, any>[]>([]);
+  const [brandingConfig, setBrandingConfig] = useState<Record<string, any>>({});
+  const [featureFlagsConfig, setFeatureFlagsConfig] = useState<Record<string, any>>({});
+  const [loadErrors, setLoadErrors] = useState<string[]>([]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -117,16 +126,27 @@ export default function App() {
   }, []);
 
   const loadAll = useCallback(async () => {
+    const errors: string[] = [];
     const safeFetch = async (col: string) => {
       try {
         const snap = await getDocs(query(collection(db, col), limit(200)));
         return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      } catch {
+      } catch (err: any) {
+        errors.push(`${col}: ${err?.message || "read failed"}`);
         return [];
       }
     };
+    const safeFetchDoc = async (path: string) => {
+      try {
+        const [colName, docId] = path.split("/");
+        return await getDoc(doc(db, colName, docId));
+      } catch (err: any) {
+        errors.push(`${path}: ${err?.message || "read failed"}`);
+        return null;
+      }
+    };
     const [
-      u, r, s, cat, b, q, sh, pu, se, re, t, bn, c, eb, lpa, lpl, aj, n, rp, al, ig, hl, nc, tc, dep, wd, ap, sb, cfgSnap, walletSnap,
+      u, r, s, cat, b, q, sh, pu, se, re, t, bn, c, eb, lpa, lpl, aj, n, fcmInst, rp, al, ig, hl, nc, tc, dep, wd, ap, sb, cfgSnap, walletSnap, pushCfgSnap, loginSliderSnap, brandingSnap, flagsSnap,
     ] = await Promise.all([
       safeFetch("users"),
       safeFetch("roles"),
@@ -146,6 +166,7 @@ export default function App() {
       safeFetch("learning_points_ledger"),
       safeFetch("gemini_generation_jobs"),
       safeFetch("notifications"),
+      safeFetch("fcm_installations"),
       safeFetch("question_reports"),
       safeFetch("admin_audit_logs"),
       safeFetch("integration_status"),
@@ -156,8 +177,12 @@ export default function App() {
       safeFetch("withdrawal_requests"),
       safeFetch("auto_payment_records"),
       safeFetch("system_backups"),
-      getDoc(doc(db, "app_config", "public_settings")).catch(() => null),
-      getDoc(doc(db, "app_config", "wallet_settings")).catch(() => null),
+      safeFetchDoc("app_config/public_settings"),
+      safeFetchDoc("app_config/wallet_settings"),
+      safeFetchDoc("app_config/push_settings"),
+      safeFetchDoc("app_config/login_slider_settings"),
+      safeFetchDoc("app_config/branding"),
+      safeFetchDoc("app_config/feature_flags"),
     ]);
     setUsers(u);
     setRoles(r);
@@ -177,6 +202,7 @@ export default function App() {
     setPointsLedger(lpl);
     setAiJobs(aj);
     setNotifications(n);
+    setFcmInstallations(fcmInst);
     setReports(rp);
     setAuditLogs(al);
     setIntegrations(ig);
@@ -189,7 +215,26 @@ export default function App() {
     setSystemBackups(sb);
     setPublicConfig(cfgSnap && cfgSnap.exists() ? cfgSnap.data() : {});
     setWalletConfig(walletSnap && walletSnap.exists() ? walletSnap.data() : {});
+    setPushConfig(pushCfgSnap && pushCfgSnap.exists() ? pushCfgSnap.data() : {});
+    setLoginSliderSettings(loginSliderSnap && loginSliderSnap.exists() ? loginSliderSnap.data() : {});
+    setBrandingConfig(brandingSnap && brandingSnap.exists() ? brandingSnap.data() : {});
+    setFeatureFlagsConfig(flagsSnap && flagsSnap.exists() ? flagsSnap.data() : {});
+    setLoadErrors(errors);
   }, []);
+
+  useEffect(() => {
+    if (!user || !STAFF_ROLES.has(actorRole)) return;
+    let unsubscribe: (() => void) | undefined;
+    listenForegroundWebPush((title, body) => {
+      notify(`${title}${body ? `: ${body}` : ""}`);
+      loadAll();
+    }).then((unsub) => {
+      unsubscribe = unsub;
+    });
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [user, actorRole, notify, loadAll]);
 
   useEffect(() => {
     return onAuthStateChanged(auth, async (u) => {
@@ -290,6 +335,8 @@ export default function App() {
     pointsLedger,
     aiJobs,
     notifications,
+    fcmInstallations,
+    pushConfig,
     reports,
     auditLogs,
     integrations,
@@ -298,10 +345,14 @@ export default function App() {
     themeConfigs,
     publicConfig,
     walletConfig,
+    loginSliderSettings,
+    onNavigate: setActiveSection,
     depositRequests,
     withdrawalRequests,
     autoPaymentRecords,
     systemBackups,
+    brandingConfig,
+    featureFlagsConfig,
   };
 
   const renderSection = () => {
@@ -326,6 +377,7 @@ export default function App() {
       case "rewards": return <RewardsSection p={shared} />;
       case "wallet_finance": return <WalletFinanceSection p={shared} />;
       case "coupons": return <CouponsSection p={shared} />;
+      case "lookup_moderation": return <LookupAndModerationSection p={shared} />;
       case "banners": return <BannersSection p={shared} />;
       case "home_layout": return <HomeLayoutBuilderSection p={shared} />;
       case "nav_builder": return <NavigationBuilderSection p={shared} />;
@@ -338,6 +390,7 @@ export default function App() {
       case "security": return <SecurityCenterSection />;
       case "audit_logs": return <AuditLogsSection p={shared} />;
       case "app_config": return <AppConfigSection p={shared} />;
+      case "branding_flags": return <BrandingAndFlagsSection p={shared} />;
       case "legal": return <LegalPagesSection p={shared} />;
       case "maintenance": return <MaintenanceSection p={shared} />;
       case "admin_profile": return <AdminProfileSection p={shared} />;
@@ -395,6 +448,7 @@ export default function App() {
               <option value="emerald_focus">Emerald Focus</option>
               <option value="light_academic">Light Academic</option>
               <option value="sunset_coral">Sunset Coral</option>
+              <option value="orange_pink">Orange-Pink Modern</option>
             </select>
             <button className="btn" onClick={() => setLang(lang === "en" ? "bn" : "en")}>
               {lang === "en" ? "বাংলা" : "EN"}
@@ -406,7 +460,24 @@ export default function App() {
           </div>
         </header>
 
-        <main className="content-area">{renderSection()}</main>
+        <main className="content-area">
+          {loadErrors.length > 0 && (
+            <div className="card" style={{ borderColor: "#ef4444", marginBottom: 14 }}>
+              <div className="row-actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <strong style={{ color: "#ef4444" }}>Firestore Sync Errors ({loadErrors.length})</strong>
+                  <div className="metric-label mono" style={{ marginTop: 4 }}>
+                    {loadErrors.slice(0, 3).join(" | ")}
+                  </div>
+                </div>
+                <button className="btn btn-primary" onClick={() => loadAll()}>
+                  Retry Sync
+                </button>
+              </div>
+            </div>
+          )}
+          {renderSection()}
+        </main>
       </div>
 
       {toast && <div className="toast">{toast}</div>}

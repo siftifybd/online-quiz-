@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -82,26 +83,48 @@ import com.example.core.localization.formatBdtPrice
 import com.example.core.localization.formatNumberForLanguage
 import com.example.core.localization.strings
 import com.example.core.theme.QuizSemanticColors
+import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.mutableStateOf
+import com.example.data.model.AdminAuditLogItem
 import com.example.data.model.AdminGeneratedQuizResult
 import com.example.data.model.AdminManagedUser
+import com.example.data.model.AdminQuestionItem
 import com.example.data.model.AdminSolvedSingleQuestion
+import com.example.data.model.AiSettingsConfig
 import com.example.data.model.AppPublicConfig
 import com.example.data.model.AutoPaymentRecord
 import com.example.data.model.BannerItem
+import com.example.data.model.BrandingConfig
+import com.example.data.model.CategoryItem
 import com.example.data.model.DepositRequest
+import com.example.data.model.DiagnosticCheckItem
 import com.example.data.model.EducationalBenefit
 import com.example.data.model.FcmInstallationItem
+import com.example.data.model.FeatureFlagsConfig
 import com.example.data.model.GlobalAnnouncement
 import com.example.data.model.IntegrationStatusItem
+import com.example.data.model.LoginSliderSettings
 import com.example.data.model.PublicCouponItem
 import com.example.data.model.PushNotificationConfig
+import com.example.data.model.QuestionGenConfig
 import com.example.data.model.QuestionReportItem
+import com.example.data.model.QuizAssignmentRecord
+import com.example.data.model.QuizResult
+import com.example.data.model.QuizSession
 import com.example.data.model.QuizSheet
 import com.example.data.model.SubjectItem
 import com.example.data.model.SupportTicket
 import com.example.data.model.SystemBackupItem
 import com.example.data.model.WalletConfig
 import com.example.data.model.WithdrawalRequest
+import com.example.data.remote.GeminiDiagnosticsSnapshot
+import com.example.feature.wallet.PaymentReceiptDialog
+import com.example.feature.wallet.ReceiptUiModel
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -217,33 +240,168 @@ fun AdminPanelScreen(
         category: String,
         deepLink: String,
         scheduledAtMs: Long,
-        forceSendNow: Boolean
-    ) -> Unit = { _, _, _, _, _, _, _ -> },
+        forceSendNow: Boolean,
+        targetAudience: String,
+        targetUserId: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onPushScheduledNow: (GlobalAnnouncement) -> Unit = {},
+    onResendNotice: (GlobalAnnouncement) -> Unit = {},
     onDeleteNotice: (String) -> Unit = {},
     onDispatchDueNotices: () -> Unit = {},
     onSavePushConfig: (webPushVapidKey: String, pushEnabled: Boolean, autoDispatchScheduled: Boolean) -> Unit = { _, _, _ -> },
-    onSendTestPush: () -> Unit = {},
     onToggleBannerActive: (bannerId: String, active: Boolean) -> Unit = { _, _ -> },
     onUpdateBanner: (bannerId: String, title: String, subtitle: String, placement: String, order: Long, active: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    loginSliderSettings: LoginSliderSettings = LoginSliderSettings(),
+    onSaveLoginSliderSettings: (LoginSliderSettings) -> Unit = {},
+    onSaveWalletConfigExtended: ((
+        walletEnabled: Boolean,
+        autoVerifyEnabled: Boolean,
+        minDeposit: Double,
+        maxDeposit: Double,
+        defaultDepositAmount: Double,
+        minWithdraw: Double,
+        maxWithdraw: Double,
+        providerNumbers: Map<String, String>,
+        depositMode: String,
+        methodEnabled: Map<String, Boolean>
+    ) -> Unit)? = null,
     onCreateCoupon: (code: String, desc: String, benefitType: String, targetSheetId: String, maxUses: Long) -> Unit = { _, _, _, _, _ -> },
     onToggleCouponActive: (couponId: String, active: Boolean) -> Unit = { _, _ -> },
     onDeleteCoupon: (couponId: String) -> Unit = {},
     onCreateBenefit: (title: String, desc: String, pointsCost: Long, targetSheetId: String) -> Unit = { _, _, _, _ -> },
     onToggleBenefitActive: (benefitId: String, active: Boolean) -> Unit = { _, _ -> },
     onDeleteBenefit: (benefitId: String) -> Unit = {},
-    onUpdateReportStatus: (reportId: String, nextStatus: String) -> Unit = { _, _ -> }
+    onUpdateReportStatus: (reportId: String, nextStatus: String) -> Unit = { _, _ -> },
+    onAddQuestionToSheet: (
+        sheet: QuizSheet,
+        questionText: String,
+        optionA: String,
+        optionB: String,
+        optionC: String,
+        optionD: String,
+        correctOption: String
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUpdateQuizSheet: (
+        sheetId: String,
+        titleEn: String,
+        titleBn: String,
+        durationSeconds: Long,
+        accessType: String,
+        priceBdt: Double,
+        rewardBdt: Double,
+        delayedResultRelease: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteQuizSheet: (sheetId: String) -> Unit = {},
+    draftQuestions: List<AdminQuestionItem> = emptyList(),
+    pendingResults: List<QuizResult> = emptyList(),
+    activeSessions: List<QuizSession> = emptyList(),
+    auditLogs: List<AdminAuditLogItem> = emptyList(),
+    onReviewDraftQuestion: (questionId: String, approve: Boolean) -> Unit = { _, _ -> },
+    onPublishResult: (resultId: String) -> Unit = {},
+    onFinalizeSession: (sessionId: String) -> Unit = {},
+    categories: List<CategoryItem> = emptyList(),
+    allResults: List<QuizResult> = emptyList(),
+    allAssignments: List<QuizAssignmentRecord> = emptyList(),
+    bankQuestions: List<AdminQuestionItem> = emptyList(),
+    brandingConfig: BrandingConfig = BrandingConfig(),
+    featureFlagsConfig: FeatureFlagsConfig = FeatureFlagsConfig(),
+    aiSettingsConfig: AiSettingsConfig = AiSettingsConfig(),
+    diagnosticsChecks: List<DiagnosticCheckItem> = emptyList(),
+    onSaveCategory: (
+        categoryId: String?,
+        nameEn: String,
+        nameBn: String,
+        descriptionEn: String,
+        descriptionBn: String,
+        iconName: String,
+        order: Long,
+        archived: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onLoadBankQuestions: (bankId: String) -> Unit = {},
+    onSaveQuestion: (AdminQuestionItem, QuizSheet?) -> Unit = { _, _ -> },
+    onBulkImportCsv: (QuizSheet, String) -> Unit = { _, _ -> },
+    onUpdateSheetExamRules: (
+        sheetId: String,
+        perQuestionSeconds: Long,
+        autoAdvanceOnQuestionTimeout: Boolean,
+        allowQuestionBackNav: Boolean,
+        secureScreenEnabled: Boolean,
+        watermarkEnabled: Boolean,
+        allowReportDownload: Boolean,
+        generationMode: String
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onSaveBrandingConfig: (BrandingConfig) -> Unit = {},
+    onSaveFeatureFlags: (FeatureFlagsConfig) -> Unit = {},
+    onSaveAiSettings: (AiSettingsConfig) -> Unit = {},
+    onModerateResult: (resultId: String, suspended: Boolean, reason: String) -> Unit = { _, _, _ -> },
+    onRunDiagnostics: () -> Unit = {},
+    geminiDiagnostics: GeminiDiagnosticsSnapshot = GeminiDiagnosticsSnapshot(),
+    questionGenConfig: QuestionGenConfig = QuestionGenConfig(),
+    onApplyQuestionConfig: (QuestionGenConfig) -> Unit = {},
+    onResetQuestionConfig: () -> Unit = {},
+    onSaveAndValidateGeminiKey: (apiKey: String?, restModel: String, liveModel: String, onSuccessClear: () -> Unit) -> Unit = { _, _, _, _ -> },
+    onClearGeminiKey: () -> Unit = {},
+    onSaveGeminiModels: (restModel: String, liveModel: String) -> Unit = { _, _ -> },
+    onConnectGeminiLive: () -> Unit = {},
+    onDisconnectGeminiLive: () -> Unit = {},
+    onRunGeminiWsPingCheck: () -> Unit = {},
+    onRunGeminiTextTest: () -> Unit = {},
+    onReconnectGeminiLive: () -> Unit = {},
+    onDiagnosticsCopied: () -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
     val focusManager = LocalFocusManager.current
     val textToolbar = LocalTextToolbar.current
     var selectedTab by remember { mutableIntStateOf(-1) }
+    var activeSubScreen by remember { mutableStateOf<String?>(null) }
+    var depositFilter by remember { mutableStateOf("all") }
+    var withdrawalFilter by remember { mutableStateOf("all") }
+    var selectedReceipt by remember { mutableStateOf<ReceiptUiModel?>(null) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    selectedReceipt?.let { receipt ->
+        PaymentReceiptDialog(receipt = receipt, onDismiss = { selectedReceipt = null })
+    }
+
+    when (activeSubScreen) {
+        "question_config" -> {
+            AdminQuestionConfigScreen(
+                initialConfig = questionGenConfig,
+                isBusy = isBusy,
+                onApply = { cfg ->
+                    onApplyQuestionConfig(cfg)
+                    activeSubScreen = null
+                },
+                onResetDefaults = onResetQuestionConfig,
+                onBack = { activeSubScreen = null }
+            )
+            return
+        }
+        "gemini_live_settings" -> {
+            AdminGeminiLiveSettingsScreen(
+                diagnostics = geminiDiagnostics,
+                isBusy = isBusy,
+                onSaveAndValidateKey = onSaveAndValidateGeminiKey,
+                onClearKey = onClearGeminiKey,
+                onSaveModels = onSaveGeminiModels,
+                onConnectLiveWs = onConnectGeminiLive,
+                onDisconnectLiveWs = onDisconnectGeminiLive,
+                onRunWsPingCheck = onRunGeminiWsPingCheck,
+                onRunTextTest = onRunGeminiTextTest,
+                onReconnectLiveWs = onReconnectGeminiLive,
+                onDiagnosticsCopied = onDiagnosticsCopied,
+                onBack = { activeSubScreen = null }
+            )
+            return
+        }
+    }
 
     LaunchedEffect(selectedTab) {
         dismissFocusAndTextToolbar(focusManager, textToolbar)
+        listState.scrollToItem(0)
     }
 
     val tabs = listOf(
@@ -257,12 +415,20 @@ fun AdminPanelScreen(
         s.adminSubjectsQuizzesTab,
         s.adminSupportNoticesTab,
         s.adminAppSettingsTab,
-        s.adminNotificationsTab
+        s.adminNotificationsTab,
+        s.adminOperationsTab,
+        s.adminCategoriesBankTab,
+        s.adminLookupModerationTab,
+        s.adminBrandingFlagsTab,
+        s.adminReportsDiagnosticsTab
     )
 
     val drawerMenuEntries: List<Triple<Int, String, ImageVector>> = listOf(
         Triple(-1, s.adminOverviewTab, Icons.Rounded.Dashboard),
         Triple(10, s.adminNotificationsTab, Icons.Rounded.NotificationsActive),
+        Triple(11, s.adminOperationsTab, Icons.Rounded.FactCheck),
+        Triple(12, s.adminCategoriesBankTab, Icons.Rounded.Category),
+        Triple(13, s.adminLookupModerationTab, Icons.Rounded.Search),
         Triple(4, s.adminUsersTab, Icons.Rounded.People),
         Triple(7, s.adminSubjectsQuizzesTab, Icons.Rounded.School),
         Triple(6, s.geminiAiStudioTab, Icons.Rounded.AutoAwesome),
@@ -272,7 +438,9 @@ fun AdminPanelScreen(
         Triple(3, s.slidersTabLabel, Icons.Rounded.Image),
         Triple(8, s.adminSupportNoticesTab, Icons.Rounded.SupportAgent),
         Triple(5, s.backupSyncTab, Icons.Rounded.Backup),
-        Triple(9, s.adminAppSettingsTab, Icons.Rounded.Settings)
+        Triple(9, s.adminAppSettingsTab, Icons.Rounded.Settings),
+        Triple(14, s.adminBrandingFlagsTab, Icons.Rounded.Tune),
+        Triple(15, s.adminReportsDiagnosticsTab, Icons.Rounded.Analytics)
     )
 
     val pendingDepositsCount = remember(deposits) { deposits.count { it.status == "pending" } }
@@ -453,6 +621,7 @@ fun AdminPanelScreen(
                 }
 
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -476,11 +645,29 @@ fun AdminPanelScreen(
                         }
 
                         0 -> {
-                            if (deposits.isEmpty()) {
+                            item {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(listOf("all", "pending", "approved", "rejected"), key = { "df_$it" }) { f ->
+                                        FilterChip(
+                                            selected = depositFilter == f,
+                                            onClick = { depositFilter = f },
+                                            label = { Text(f.uppercase()) }
+                                        )
+                                    }
+                                }
+                            }
+                            val visibleDeposits = deposits.filter { depositFilter == "all" || it.status == depositFilter }
+                            if (visibleDeposits.isEmpty()) {
                                 item { EmptyStateView(title = s.emptyTitle, subtitle = s.emptySubtitle) }
                             } else {
-                                items(deposits, key = { "ad_dep_${it.id}" }) { dep ->
+                                item {
+                                    Text(s.tapForReceiptHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                items(visibleDeposits, key = { "ad_dep_${it.id}" }) { dep ->
                                     Card(
+                                        modifier = Modifier
+                                            .clickable { selectedReceipt = ReceiptUiModel.fromDeposit(dep, "${dep.provider.uppercase()} ${s.receiptDetailTitle}") }
+                                            .testTag("admin_dep_${dep.id}"),
                                         shape = RoundedCornerShape(16.dp),
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
                                     ) {
@@ -489,11 +676,21 @@ fun AdminPanelScreen(
                                                 Text("${dep.provider.uppercase()} • ${formatBdtPrice(dep.amount, lang)}", fontWeight = FontWeight.Bold)
                                                 StatusBadge(
                                                     label = dep.status.uppercase(),
-                                                    containerColor = if (dep.status == "approved") QuizSemanticColors.Correct.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
-                                                    contentColor = if (dep.status == "approved") QuizSemanticColors.Correct else MaterialTheme.colorScheme.onPrimaryContainer
+                                                    containerColor = when (dep.status) {
+                                                        "approved" -> QuizSemanticColors.Correct.copy(alpha = 0.16f)
+                                                        "rejected" -> MaterialTheme.colorScheme.errorContainer
+                                                        else -> MaterialTheme.colorScheme.primaryContainer
+                                                    },
+                                                    contentColor = when (dep.status) {
+                                                        "approved" -> QuizSemanticColors.Correct
+                                                        "rejected" -> MaterialTheme.colorScheme.error
+                                                        else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                    }
                                                 )
                                             }
                                             Text("TrxID: ${dep.trxId} • ${dep.userEmail.ifBlank { dep.userId }}", style = MaterialTheme.typography.bodySmall)
+                                            val modeText = dep.modeAtSubmission.ifBlank { "auto" }.uppercase()
+                                            Text("${dep.receiptId.ifBlank { dep.id }} • $modeText", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             if (dep.status == "pending") {
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(
@@ -516,11 +713,36 @@ fun AdminPanelScreen(
                         }
 
                         1 -> {
-                            if (withdrawals.isEmpty()) {
+                            item {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(listOf("all", "pending", "approved", "rejected"), key = { "wf_$it" }) { f ->
+                                        FilterChip(
+                                            selected = withdrawalFilter == f,
+                                            onClick = { withdrawalFilter = f },
+                                            label = { Text(f.uppercase()) }
+                                        )
+                                    }
+                                }
+                            }
+                            val visibleWithdrawals = withdrawals.filter { wd ->
+                                val st = wd.status.lowercase()
+                                when (withdrawalFilter) {
+                                    "all" -> true
+                                    "approved" -> st == "approved" || st == "completed"
+                                    else -> st == withdrawalFilter
+                                }
+                            }
+                            if (visibleWithdrawals.isEmpty()) {
                                 item { EmptyStateView(title = s.emptyTitle, subtitle = s.emptySubtitle) }
                             } else {
-                                items(withdrawals, key = { "ad_wd_${it.id}" }) { wd ->
+                                item {
+                                    Text(s.tapForReceiptHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                items(visibleWithdrawals, key = { "ad_wd_${it.id}" }) { wd ->
                                     Card(
+                                        modifier = Modifier
+                                            .clickable { selectedReceipt = ReceiptUiModel.fromWithdrawal(wd, "${wd.provider.uppercase()} ${s.withdrawBtn}") }
+                                            .testTag("admin_wd_${wd.id}"),
                                         shape = RoundedCornerShape(16.dp),
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
                                     ) {
@@ -529,8 +751,16 @@ fun AdminPanelScreen(
                                                 Text("${wd.provider.uppercase()} • ${formatBdtPrice(wd.amount, lang)}", fontWeight = FontWeight.Bold)
                                                 StatusBadge(
                                                     label = wd.status.uppercase(),
-                                                    containerColor = if (wd.status == "approved") QuizSemanticColors.Correct.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
-                                                    contentColor = if (wd.status == "approved") QuizSemanticColors.Correct else MaterialTheme.colorScheme.onPrimaryContainer
+                                                    containerColor = when (wd.status.lowercase()) {
+                                                        "approved", "completed" -> QuizSemanticColors.Correct.copy(alpha = 0.16f)
+                                                        "rejected" -> MaterialTheme.colorScheme.errorContainer
+                                                        else -> MaterialTheme.colorScheme.primaryContainer
+                                                    },
+                                                    contentColor = when (wd.status.lowercase()) {
+                                                        "approved", "completed" -> QuizSemanticColors.Correct
+                                                        "rejected" -> MaterialTheme.colorScheme.error
+                                                        else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                    }
                                                 )
                                             }
                                             Text("To: ${wd.accountNumber.ifBlank { wd.accountMasked }} • ${wd.userEmail.ifBlank { wd.userId }}", style = MaterialTheme.typography.bodySmall)
@@ -562,6 +792,7 @@ fun AdminPanelScreen(
                                     autoPayments = autoPayments,
                                     isBusy = isBusy,
                                     onSaveWalletConfig = onSaveWalletConfig,
+                                    onSaveWalletConfigExtended = onSaveWalletConfigExtended,
                                     onAddAutoPayRecord = onAddAutoPayRecord
                                 )
                             }
@@ -571,11 +802,13 @@ fun AdminPanelScreen(
                             item {
                                 SlidersAdminSection(
                                     banners = banners,
+                                    loginSliderSettings = loginSliderSettings,
                                     isBusy = isBusy,
                                     onCreateBanner = onCreateBanner,
                                     onDeleteBanner = onDeleteBanner,
                                     onToggleBannerActive = onToggleBannerActive,
-                                    onUpdateBanner = onUpdateBanner
+                                    onUpdateBanner = onUpdateBanner,
+                                    onSaveLoginSliderSettings = onSaveLoginSliderSettings
                                 )
                             }
                         }
@@ -610,7 +843,8 @@ fun AdminPanelScreen(
                                     onConfigureBackup = onConfigureBackup,
                                     onRunBackupSync = onRunBackupSync,
                                     onTestOrSaveIntegration = onTestOrSaveIntegration,
-                                    onRemoveIntegration = onRemoveIntegration
+                                    onRemoveIntegration = onRemoveIntegration,
+                                    onOpenGeminiLiveSettings = { activeSubScreen = "gemini_live_settings" }
                                 )
                             }
                         }
@@ -624,7 +858,13 @@ fun AdminPanelScreen(
                                     isBusy = isBusy,
                                     onGenerateAndSolveQuiz = onGenerateAndSolveQuiz,
                                     onSolveCustomQuestion = onSolveCustomQuestion,
-                                    onClearAiResults = onClearAiResults
+                                    onClearAiResults = onClearAiResults,
+                                    aiSettingsConfig = aiSettingsConfig,
+                                    onSaveAiSettings = onSaveAiSettings,
+                                    questionGenConfig = questionGenConfig,
+                                    geminiDiagnostics = geminiDiagnostics,
+                                    onOpenQuestionConfig = { activeSubScreen = "question_config" },
+                                    onOpenGeminiLiveSettings = { activeSubScreen = "gemini_live_settings" }
                                 )
                             }
                         }
@@ -641,6 +881,9 @@ fun AdminPanelScreen(
                                     onToggleSubjectArchived = onToggleSubjectArchived,
                                     onCreateManualQuiz = onCreateManualQuiz,
                                     onToggleQuizStatus = onToggleQuizStatus,
+                                    onAddQuestionToSheet = onAddQuestionToSheet,
+                                    onUpdateQuizSheet = onUpdateQuizSheet,
+                                    onDeleteQuizSheet = onDeleteQuizSheet,
                                     onCreateCoupon = onCreateCoupon,
                                     onToggleCouponActive = onToggleCouponActive,
                                     onDeleteCoupon = onDeleteCoupon,
@@ -685,10 +928,78 @@ fun AdminPanelScreen(
                                     onPublishOrSchedule = onPublishOrScheduleNotice,
                                     onEditNotification = onEditNotice,
                                     onPushScheduledNow = onPushScheduledNow,
+                                    onResendNotice = onResendNotice,
                                     onDeleteNotification = onDeleteNotice,
                                     onDispatchDueNow = onDispatchDueNotices,
-                                    onSavePushConfig = onSavePushConfig,
-                                    onSendTestPush = onSendTestPush
+                                    onSavePushConfig = onSavePushConfig
+                                )
+                            }
+                        }
+
+                        11 -> {
+                            item {
+                                AdminOperationsSection(
+                                    draftQuestions = draftQuestions,
+                                    pendingResults = pendingResults,
+                                    activeSessions = activeSessions,
+                                    auditLogs = auditLogs,
+                                    isBusy = isBusy,
+                                    onReviewDraftQuestion = onReviewDraftQuestion,
+                                    onPublishResult = onPublishResult,
+                                    onFinalizeSession = onFinalizeSession
+                                )
+                            }
+                        }
+
+                        12 -> {
+                            item {
+                                AdminCategoriesAndBankSection(
+                                    categories = categories,
+                                    quizSheets = quizSheets,
+                                    bankQuestions = bankQuestions,
+                                    isBusy = isBusy,
+                                    onSaveCategory = onSaveCategory,
+                                    onLoadBankQuestions = onLoadBankQuestions,
+                                    onSaveQuestion = onSaveQuestion,
+                                    onBulkImportCsv = onBulkImportCsv
+                                )
+                            }
+                        }
+
+                        13 -> {
+                            item {
+                                AdminLookupAndModerationSection(
+                                    quizSheets = quizSheets,
+                                    allResults = allResults,
+                                    allAssignments = allAssignments,
+                                    activeSessions = activeSessions,
+                                    isBusy = isBusy,
+                                    onModerateResult = onModerateResult,
+                                    onUpdateSheetExamRules = onUpdateSheetExamRules
+                                )
+                            }
+                        }
+
+                        14 -> {
+                            item {
+                                AdminBrandingAndFlagsSection(
+                                    brandingConfig = brandingConfig,
+                                    featureFlagsConfig = featureFlagsConfig,
+                                    isBusy = isBusy,
+                                    onSaveBrandingConfig = onSaveBrandingConfig,
+                                    onSaveFeatureFlags = onSaveFeatureFlags
+                                )
+                            }
+                        }
+
+                        15 -> {
+                            item {
+                                AdminReportsAndDiagnosticsSection(
+                                    allResults = allResults,
+                                    brandingConfig = brandingConfig,
+                                    diagnosticsChecks = diagnosticsChecks,
+                                    isBusy = isBusy,
+                                    onRunDiagnostics = onRunDiagnostics
                                 )
                             }
                         }

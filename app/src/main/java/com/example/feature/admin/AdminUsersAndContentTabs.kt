@@ -1,7 +1,11 @@
 package com.example.feature.admin
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,23 +17,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -37,8 +45,12 @@ import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,6 +100,13 @@ import com.example.data.model.SupportTicket
 import com.example.data.model.WithdrawalRequest
 import com.example.data.remote.RealtimeDatabaseManager
 
+private data class AdminGridTileData(
+    val tabIndex: Int,
+    val label: String,
+    val icon: ImageVector,
+    val badgeCount: Int = 0
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AdminOverviewSection(
@@ -109,43 +128,118 @@ internal fun AdminOverviewSection(
 
     Column(
         modifier = Modifier.testTag("admin_overview_section"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(s.quickManageTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(s.quickManageTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
-        val quickActions = listOf(
-            Triple(10, s.adminNotificationsTab, Icons.Rounded.NotificationsActive),
-            Triple(4, s.adminUsersTab, Icons.Rounded.People),
-            Triple(7, s.adminSubjectsQuizzesTab, Icons.Rounded.School),
-            Triple(6, s.geminiAiStudioTab, Icons.Rounded.AutoAwesome),
-            Triple(0, s.pendingDepositsTab, Icons.Rounded.Payments),
-            Triple(1, s.pendingWithdrawalsTab, Icons.Rounded.AccountBalanceWallet),
-            Triple(2, s.walletConfigTab, Icons.Rounded.AccountBalanceWallet),
-            Triple(3, s.slidersTabLabel, Icons.Rounded.Image),
-            Triple(8, s.adminSupportNoticesTab, Icons.Rounded.SupportAgent),
-            Triple(5, s.backupSyncTab, Icons.Rounded.Backup),
-            Triple(9, s.adminAppSettingsTab, Icons.Rounded.Settings)
+        val gridTiles = listOf(
+            AdminGridTileData(0, s.pendingDepositsTab, Icons.Rounded.Payments, pendingDeposits.size),
+            AdminGridTileData(1, s.pendingWithdrawalsTab, Icons.Rounded.AccountBalanceWallet, pendingWithdrawals.size),
+            AdminGridTileData(2, s.walletConfigTab, Icons.Rounded.AccountBalanceWallet),
+            AdminGridTileData(3, s.slidersTabLabel, Icons.Rounded.Image),
+            AdminGridTileData(4, s.adminUsersTab, Icons.Rounded.People, usersCount),
+            AdminGridTileData(5, s.backupSyncTab, Icons.Rounded.Backup),
+            AdminGridTileData(6, s.geminiAiStudioTab, Icons.Rounded.AutoAwesome),
+            AdminGridTileData(7, s.adminSubjectsQuizzesTab, Icons.Rounded.School, sheetsCount),
+            AdminGridTileData(8, s.adminSupportNoticesTab, Icons.Rounded.SupportAgent, ticketsOpenCount),
+            AdminGridTileData(9, s.adminAppSettingsTab, Icons.Rounded.Settings),
+            AdminGridTileData(10, s.adminNotificationsTab, Icons.Rounded.NotificationsActive),
+            AdminGridTileData(11, s.adminOperationsTab, Icons.Rounded.FactCheck),
+            AdminGridTileData(12, s.adminCategoriesBankTab, Icons.Rounded.Category),
+            AdminGridTileData(13, s.adminLookupModerationTab, Icons.Rounded.Search),
+            AdminGridTileData(14, s.adminBrandingFlagsTab, Icons.Rounded.Tune),
+            AdminGridTileData(15, s.adminReportsDiagnosticsTab, Icons.Rounded.Analytics)
         )
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_dashboard_grid")
         ) {
-            items(quickActions, key = { "qa_${it.first}" }) { (tabIndex, label, icon) ->
-                Card(
-                    modifier = Modifier
-                        .clickable { onJumpToTab(tabIndex) }
-                        .testTag("admin_quick_action_$tabIndex"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-                ) {
+            val columns = if (maxWidth >= 560.dp) 3 else 2
+            val rows = gridTiles.chunked(columns)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { rowItems ->
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        rowItems.forEach { tile ->
+                            val isSettingsLogo = tile.tabIndex == 9
+                            val hasPending = tile.badgeCount > 0 && tile.tabIndex in listOf(0, 1, 8)
+                            Card(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onJumpToTab(tile.tabIndex) }
+                                    .testTag("admin_quick_action_${tile.tabIndex}"),
+                                shape = RoundedCornerShape(18.dp),
+                                border = if (isSettingsLogo) {
+                                    BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                                } else null,
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isSettingsLogo) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    }
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Spacer(Modifier.width(18.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isSettingsLogo) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = tile.icon,
+                                                contentDescription = tile.label,
+                                                tint = if (isSettingsLogo) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        if (tile.badgeCount > 0) {
+                                            StatusBadge(
+                                                label = formatNumberForLanguage(tile.badgeCount, lang),
+                                                containerColor = if (hasPending) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                                contentColor = if (hasPending) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        } else {
+                                            Spacer(Modifier.width(18.dp))
+                                        }
+                                    }
+                                    Text(
+                                        text = tile.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (rowItems.size < columns) {
+                            repeat(columns - rowItems.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
@@ -397,6 +491,26 @@ internal fun AdminSubjectsAndQuizzesSection(
         correctOption: String
     ) -> Unit,
     onToggleQuizStatus: (sheetId: String, nextStatus: String) -> Unit,
+    onAddQuestionToSheet: (
+        sheet: QuizSheet,
+        questionText: String,
+        optionA: String,
+        optionB: String,
+        optionC: String,
+        optionD: String,
+        correctOption: String
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUpdateQuizSheet: (
+        sheetId: String,
+        titleEn: String,
+        titleBn: String,
+        durationSeconds: Long,
+        accessType: String,
+        priceBdt: Double,
+        rewardBdt: Double,
+        delayedResultRelease: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteQuizSheet: (sheetId: String) -> Unit = {},
     onCreateCoupon: (code: String, desc: String, benefitType: String, targetSheetId: String, maxUses: Long) -> Unit = { _, _, _, _, _ -> },
     onToggleCouponActive: (couponId: String, active: Boolean) -> Unit = { _, _ -> },
     onDeleteCoupon: (couponId: String) -> Unit = {},
@@ -420,7 +534,12 @@ internal fun AdminSubjectsAndQuizzesSection(
     var benefitCost by remember { mutableStateOf("100") }
     var benefitTargetSheetId by remember { mutableStateOf("") }
 
-    var selectedSubjectId by remember(subjects) { mutableStateOf(subjects.firstOrNull()?.id.orEmpty()) }
+    var selectedSubjectId by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(subjects) {
+        if (selectedSubjectId.isBlank() || subjects.none { it.id == selectedSubjectId }) {
+            selectedSubjectId = subjects.firstOrNull()?.id.orEmpty()
+        }
+    }
     var qTitleEn by remember { mutableStateOf("") }
     var qTitleBn by remember { mutableStateOf("") }
     var qDifficulty by remember { mutableStateOf("medium") }
@@ -433,6 +552,121 @@ internal fun AdminSubjectsAndQuizzesSection(
     var optC by remember { mutableStateOf("") }
     var optD by remember { mutableStateOf("") }
     var correctOpt by remember { mutableStateOf("A") }
+
+    var editingSheet by remember { mutableStateOf<QuizSheet?>(null) }
+    var addQuestionSheet by remember { mutableStateOf<QuizSheet?>(null) }
+    var pendingDeleteSheet by remember { mutableStateOf<QuizSheet?>(null) }
+
+    if (editingSheet != null) {
+        val target = editingSheet!!
+        var eTitleEn by remember(target.id) { mutableStateOf(target.titleEn) }
+        var eTitleBn by remember(target.id) { mutableStateOf(target.titleBn) }
+        var eDuration by remember(target.id) { mutableStateOf(target.durationSeconds.toString()) }
+        var eAccess by remember(target.id) { mutableStateOf(target.accessType) }
+        var ePrice by remember(target.id) { mutableStateOf(target.priceBdt.toInt().toString()) }
+        var eReward by remember(target.id) { mutableStateOf(target.rewardBdt.toInt().toString()) }
+        var eDelayed by remember(target.id) { mutableStateOf(target.delayedResultRelease) }
+        AlertDialog(
+            onDismissRequest = { editingSheet = null },
+            title = { Text(s.editSheetBtn) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(eTitleEn, { eTitleEn = it }, label = { Text("Title (EN)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(eTitleBn, { eTitleBn = it }, label = { Text("Title (BN)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(eDuration, { eDuration = it.filter { ch -> ch.isDigit() } }, label = { Text("Duration (sec)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("free", "paid_pack").forEach { a ->
+                            FilterChip(selected = eAccess == a, onClick = { eAccess = a }, label = { Text(a) })
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(ePrice, { ePrice = it }, label = { Text("Price ৳") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                        OutlinedTextField(eReward, { eReward = it }, label = { Text("Reward ৳") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Delayed Result Release", modifier = Modifier.weight(1f))
+                        Switch(checked = eDelayed, onCheckedChange = { eDelayed = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateQuizSheet(
+                            target.id,
+                            eTitleEn,
+                            eTitleBn,
+                            eDuration.toLongOrNull() ?: 300L,
+                            eAccess,
+                            ePrice.toDoubleOrNull() ?: 0.0,
+                            eReward.toDoubleOrNull() ?: 0.0,
+                            eDelayed
+                        )
+                        editingSheet = null
+                    },
+                    enabled = eTitleEn.isNotBlank()
+                ) { Text(s.saveBtn) }
+            },
+            dismissButton = { TextButton(onClick = { editingSheet = null }) { Text(s.cancel) } }
+        )
+    }
+
+    if (addQuestionSheet != null) {
+        val target = addQuestionSheet!!
+        var aqPrompt by remember(target.id) { mutableStateOf("") }
+        var aqA by remember(target.id) { mutableStateOf("") }
+        var aqB by remember(target.id) { mutableStateOf("") }
+        var aqC by remember(target.id) { mutableStateOf("") }
+        var aqD by remember(target.id) { mutableStateOf("") }
+        var aqCorrect by remember(target.id) { mutableStateOf("A") }
+        AlertDialog(
+            onDismissRequest = { addQuestionSheet = null },
+            title = { Text("${s.addQuestionBtn}: ${target.titleEn}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(aqPrompt, { aqPrompt = it }, label = { Text("Question Prompt") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(aqA, { aqA = it }, label = { Text("Option A") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(aqB, { aqB = it }, label = { Text("Option B") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(aqC, { aqC = it }, label = { Text("Option C") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(aqD, { aqD = it }, label = { Text("Option D") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("A", "B", "C", "D").forEach { ans ->
+                            FilterChip(selected = aqCorrect == ans, onClick = { aqCorrect = ans }, label = { Text(ans) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddQuestionToSheet(target, aqPrompt, aqA, aqB, aqC, aqD, aqCorrect)
+                        addQuestionSheet = null
+                    },
+                    enabled = aqPrompt.isNotBlank() && aqA.isNotBlank() && aqB.isNotBlank()
+                ) { Text(s.saveBtn) }
+            },
+            dismissButton = { TextButton(onClick = { addQuestionSheet = null }) { Text(s.cancel) } }
+        )
+    }
+
+    if (pendingDeleteSheet != null) {
+        val target = pendingDeleteSheet!!
+        AlertDialog(
+            onDismissRequest = { pendingDeleteSheet = null },
+            title = { Text(s.deleteSheetBtn) },
+            text = { Text("${target.titleEn} (#${target.sheetCode})") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteQuizSheet(target.id)
+                        pendingDeleteSheet = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text(s.confirm) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeleteSheet = null }) { Text(s.cancel) } }
+        )
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
@@ -528,12 +762,29 @@ internal fun AdminSubjectsAndQuizzesSection(
         quizSheets.take(15).forEach { sheet ->
             val published = sheet.status == "published"
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(sheet.titleEn.ifBlank { sheet.titleBn }, fontWeight = FontWeight.Bold)
-                        Text("#${sheet.sheetCode} • ${sheet.status} • ${formatBdtPrice(sheet.priceBdt, lang)}", style = MaterialTheme.typography.bodySmall)
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(sheet.titleEn.ifBlank { sheet.titleBn }, fontWeight = FontWeight.Bold)
+                            Text("#${sheet.sheetCode} • ${sheet.status} • ${sheet.questionCount} Qs • ${formatBdtPrice(sheet.priceBdt, lang)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = published, onCheckedChange = { en -> onToggleQuizStatus(sheet.id, if (en) "published" else "closed") })
                     }
-                    Switch(checked = published, onCheckedChange = { en -> onToggleQuizStatus(sheet.id, if (en) "published" else "closed") })
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { addQuestionSheet = sheet }, enabled = !isBusy) {
+                            Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.addQuestionBtn)
+                        }
+                        OutlinedButton(onClick = { editingSheet = sheet }, enabled = !isBusy) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.editSheetBtn)
+                        }
+                        IconButton(onClick = { pendingDeleteSheet = sheet }, enabled = !isBusy) {
+                            Icon(Icons.Rounded.Delete, contentDescription = s.deleteSheetBtn, tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
         }

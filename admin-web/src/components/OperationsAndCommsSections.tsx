@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   addDoc,
   collection,
@@ -13,7 +13,7 @@ import {
   updateDoc,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { db, functions } from "../firebase";
+import { db, functions, registerWebPushToken, WEB_PUSH_VAPID_KEY } from "../firebase";
 import { AdminSharedProps } from "./OverviewAndUsers";
 
 export function LiveMonitorSection({ p }: { p: AdminSharedProps }) {
@@ -247,6 +247,18 @@ export function LeaderboardSection({ p }: { p: AdminSharedProps }) {
     await p.refreshData();
   }
 
+  async function toggleModeration(r: Record<string, any>) {
+    const fn = httpsCallable(functions, "moderateLeaderboardResult");
+    const nextSuspended = !Boolean(r.leaderboardSuspended);
+    await fn({
+      resultId: r.id,
+      suspended: nextSuspended,
+      reason: nextSuspended ? "Moderated from Web Admin Console" : "Restored from Web Admin Console",
+    });
+    p.notify(nextSuspended ? `Suspended result ${r.id} from leaderboard` : `Restored result ${r.id}`);
+    await p.refreshData();
+  }
+
   return (
     <div>
       <div className="card">
@@ -269,10 +281,10 @@ export function LeaderboardSection({ p }: { p: AdminSharedProps }) {
         </div>
       </div>
       <div className="card">
-        <h3>Leaderboard (Top Results)</h3>
+        <h3>Leaderboard (Top Results & Moderation)</h3>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Rank</th><th>User UID</th><th>Quiz</th><th>Score</th><th>Accuracy</th></tr></thead>
+            <thead><tr><th>Rank</th><th>User UID</th><th>Quiz</th><th>Score</th><th>Accuracy</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               {sorted.map((r, idx) => (
                 <tr key={r.id}>
@@ -281,6 +293,120 @@ export function LeaderboardSection({ p }: { p: AdminSharedProps }) {
                   <td>{r.titleEn}</td>
                   <td>{r.score}/{r.totalMarks} ({r.percentage}%)</td>
                   <td>{r.accuracy}%</td>
+                  <td>
+                    <span className={`pill ${r.leaderboardSuspended ? "bad" : "ok"}`}>
+                      {r.leaderboardSuspended ? "suspended" : "visible"}
+                    </span>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className={`btn ${r.leaderboardSuspended ? "btn-primary" : "btn-danger"}`}
+                      onClick={() => toggleModeration(r)}
+                    >
+                      {r.leaderboardSuspended ? "Restore Rank" : "Suspend Rank"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function LookupAndModerationSection({ p }: { p: AdminSharedProps }) {
+  const [queryText, setQueryText] = useState("");
+  const [reason, setReason] = useState("Admin moderation review");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const q = queryText.trim().toLowerCase();
+
+  const matchedSheets = q
+    ? p.sheets.filter((s) =>
+        `${s.id} ${s.sheetCode || ""} ${s.titleEn || ""}`.toLowerCase().includes(q)
+      )
+    : [];
+  const matchedSessions = q
+    ? p.sessions.filter((s) =>
+        `${s.id} ${s.userId || ""} ${s.sheetCode || ""} ${s.generatedSheetNumber || ""}`.toLowerCase().includes(q)
+      )
+    : [];
+  const visibleResults = q
+    ? p.results.filter((r) =>
+        `${r.id} ${r.userId || ""} ${r.sheetCode || ""} ${r.verificationCode || ""} ${r.generatedSheetNumber || ""}`
+          .toLowerCase()
+          .includes(q)
+      )
+    : p.results.slice(0, 25);
+
+  async function toggleModeration(r: Record<string, any>) {
+    setBusyId(r.id);
+    try {
+      const fn = httpsCallable(functions, "moderateLeaderboardResult");
+      const nextSuspended = !Boolean(r.leaderboardSuspended);
+      await fn({ resultId: r.id, suspended: nextSuspended, reason: reason.trim() });
+      p.notify(nextSuspended ? `Suspended ${r.id}` : `Restored ${r.id}`);
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Moderation update failed");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div>
+      <div className="card">
+        <h3>Lookup by Sheet Code, UID, Session ID, or Verification Code</h3>
+        <div className="form-grid">
+          <input
+            className="input"
+            placeholder="Enter sheetCode, UID, sessionId, verificationCode..."
+            value={queryText}
+            onChange={(e) => setQueryText(e.target.value)}
+          />
+          <input
+            className="input"
+            placeholder="Moderation reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </div>
+        {q && (
+          <p className="metric-label" style={{ marginTop: 8 }}>
+            Matched {matchedSheets.length} sheets, {matchedSessions.length} sessions, {visibleResults.length} results.
+          </p>
+        )}
+      </div>
+      <div className="card">
+        <h3>Results & Leaderboard Moderation ({visibleResults.length})</h3>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Verify Code</th><th>Sheet</th><th>User UID</th><th>Score</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>
+              {visibleResults.map((r) => (
+                <tr key={r.id}>
+                  <td className="mono">{r.verificationCode || r.id.slice(0, 10)}</td>
+                  <td>{r.titleEn} ({r.sheetCode})</td>
+                  <td className="mono">{r.userId}</td>
+                  <td>{r.score}/{r.totalMarks} ({r.percentage}%)</td>
+                  <td>
+                    <span className={`pill ${r.leaderboardSuspended ? "bad" : "ok"}`}>
+                      {r.leaderboardSuspended ? "suspended" : "visible"}
+                    </span>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      disabled={busyId === r.id}
+                      className={`btn ${r.leaderboardSuspended ? "btn-primary" : "btn-danger"}`}
+                      onClick={() => toggleModeration(r)}
+                    >
+                      {r.leaderboardSuspended ? "Restore" : "Suspend"}
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -386,7 +512,7 @@ export function RewardsSection({ p }: { p: AdminSharedProps }) {
       <div className="card">
         <h3>Learning Points, Educational Benefits & Paid Packs (৳) — Compliance</h3>
         <p className="metric-label">
-          <strong>Strict Non-Cash / Zero-Gambling Policy:</strong> Paid quiz wagering, real-money deposits, cash withdrawals, and peer transfers are prohibited. Study packs priced in ৳ (BDT) unlock via Admin-approved coupons, Admin pack grants, or non-cash Learning Points benefits (external bKash/Nagad/SSLCommerz/Play Billing remain unconfigured until merchant approval).
+          <strong>Academic Fairness & Zero-Gambling Policy:</strong> Paid quiz wagering and betting are strictly prohibited. Study packs priced in ৳ (BDT) unlock via Verified Wallet Balance (bKash, Nagad, Rocket, Upay), Admin-approved coupons, Admin pack grants, or Learning Points benefits.
         </p>
         <div className="row-actions" style={{ gap: 16, flexWrap: "wrap" }}>
           <label>
@@ -642,6 +768,64 @@ export function BannersSection({ p }: { p: AdminSharedProps }) {
   const [endAtInput, setEndAtInput] = useState("");
   const [uploading, setUploading] = useState(false);
 
+  const lcfg = p.loginSliderSettings || {};
+  const [lsEnabled, setLsEnabled] = useState(lcfg.enabled !== false);
+  const [lsShowOnLogin, setLsShowOnLogin] = useState(lcfg.showOnLogin !== false);
+  const [lsShowOnRegister, setLsShowOnRegister] = useState(lcfg.showOnRegister !== false);
+  const [lsAutoPlay, setLsAutoPlay] = useState(lcfg.autoPlay !== false);
+  const [lsInterval, setLsInterval] = useState(Number(lcfg.intervalSeconds ?? 5));
+  const [lsEffect, setLsEffect] = useState<"slide" | "fade">(lcfg.transitionEffect === "fade" ? "fade" : "slide");
+  const [lsSwipe, setLsSwipe] = useState(lcfg.swipeEnabled !== false);
+  const [lsIndicators, setLsIndicators] = useState(lcfg.showIndicators !== false);
+  const [lsLoop, setLsLoop] = useState(lcfg.infiniteLoop !== false);
+  const [savingSliderCfg, setSavingSliderCfg] = useState(false);
+
+  useEffect(() => {
+    const nextCfg = p.loginSliderSettings || {};
+    setLsEnabled(nextCfg.enabled !== false);
+    setLsShowOnLogin(nextCfg.showOnLogin !== false);
+    setLsShowOnRegister(nextCfg.showOnRegister !== false);
+    setLsAutoPlay(nextCfg.autoPlay !== false);
+    setLsInterval(Number(nextCfg.intervalSeconds ?? 5));
+    setLsEffect(nextCfg.transitionEffect === "fade" ? "fade" : "slide");
+    setLsSwipe(nextCfg.swipeEnabled !== false);
+    setLsIndicators(nextCfg.showIndicators !== false);
+    setLsLoop(nextCfg.infiniteLoop !== false);
+  }, [p.loginSliderSettings]);
+
+  const [editingBanner, setEditingBanner] = useState<Record<string, any> | null>(null);
+  const [ebTitleEn, setEbTitleEn] = useState("");
+  const [ebSubtitleEn, setEbSubtitleEn] = useState("");
+  const [ebImageUrl, setEbImageUrl] = useState("");
+  const [ebPlacement, setEbPlacement] = useState<"home" | "auth">("home");
+  const [ebOrder, setEbOrder] = useState(1);
+  const [ebActive, setEbActive] = useState(true);
+
+  async function saveLoginSliderConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingSliderCfg(true);
+    try {
+      const fn = httpsCallable(functions, "saveLoginSliderSettings");
+      await fn({
+        enabled: lsEnabled,
+        showOnLogin: lsShowOnLogin,
+        showOnRegister: lsShowOnRegister,
+        autoPlay: lsAutoPlay,
+        intervalSeconds: Math.max(2, Math.min(30, Number(lsInterval) || 5)),
+        transitionEffect: lsEffect,
+        swipeEnabled: lsSwipe,
+        showIndicators: lsIndicators,
+        infiniteLoop: lsLoop,
+      });
+      p.notify("Login & Register slider settings saved");
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Failed to save slider settings");
+    } finally {
+      setSavingSliderCfg(false);
+    }
+  }
+
   async function handleImageUpload(file: File | null) {
     if (!file) return;
     setUploading(true);
@@ -695,77 +879,159 @@ export function BannersSection({ p }: { p: AdminSharedProps }) {
     await p.refreshData();
   }
 
+  async function saveBannerEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingBanner) return;
+    await updateDoc(doc(db, "banners", editingBanner.id), {
+      titleEn: ebTitleEn.trim(),
+      subtitleEn: ebSubtitleEn.trim(),
+      imageUrl: ebImageUrl.trim(),
+      placement: ebPlacement,
+      order: Number(ebOrder) || 0,
+      active: ebActive,
+      updatedAt: serverTimestamp(),
+    });
+    setEditingBanner(null);
+    p.notify("Banner updated");
+    await p.refreshData();
+  }
+
   return (
-    <div className="grid-2">
+    <div className="form-grid" style={{ gap: 16 }}>
       <div className="card">
-        <h3>Add Slider Banner (Home / Auth)</h3>
-        <form onSubmit={addBanner} className="form-grid">
-          <select className="select" value={placement} onChange={(e) => setPlacement(e.target.value as "home" | "auth")}>
-            <option value="home">Home Screen Slider</option>
-            <option value="auth">Login & Register Slider (Max 3 slides shown)</option>
-          </select>
-          <input className="input" placeholder="Title (EN)" value={titleEn} onChange={(e) => setTitleEn(e.target.value)} required />
-          <input className="input" placeholder="Title (BN)" value={titleBn} onChange={(e) => setTitleBn(e.target.value)} />
-          <input className="input" placeholder="Image URL (optional)" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} />
+        <h3>Login & Register Slider Settings (app_config/login_slider_settings)</h3>
+        <form onSubmit={saveLoginSliderConfig} className="form-grid">
+          <label><input type="checkbox" checked={lsEnabled} onChange={(e) => setLsEnabled(e.target.checked)} /> Enable Auth Screen Slider</label>
+          <label><input type="checkbox" checked={lsShowOnLogin} onChange={(e) => setLsShowOnLogin(e.target.checked)} /> Show on Login Screen</label>
+          <label><input type="checkbox" checked={lsShowOnRegister} onChange={(e) => setLsShowOnRegister(e.target.checked)} /> Show on Register Screen</label>
+          <label><input type="checkbox" checked={lsAutoPlay} onChange={(e) => setLsAutoPlay(e.target.checked)} /> Auto-Play Slides</label>
+          <label><input type="checkbox" checked={lsSwipe} onChange={(e) => setLsSwipe(e.target.checked)} /> Allow User Swipe</label>
+          <label><input type="checkbox" checked={lsIndicators} onChange={(e) => setLsIndicators(e.target.checked)} /> Show Dot Indicators</label>
+          <label><input type="checkbox" checked={lsLoop} onChange={(e) => setLsLoop(e.target.checked)} /> Infinite Loop</label>
           <div>
-            <label className="field-label">Or Upload via ImageBB</label>
-            <input
-              className="input"
-              type="file"
-              accept="image/*"
-              disabled={uploading}
-              onChange={(e) => handleImageUpload(e.target.files?.[0] || null)}
-            />
-          </div>
-          <input className="input" placeholder="Deep Link" value={deepLink} onChange={(e) => setDeepLink(e.target.value)} />
-          <div>
-            <label className="field-label">Schedule Start (optional)</label>
-            <input className="input" type="datetime-local" value={startAtInput} onChange={(e) => setStartAtInput(e.target.value)} />
+            <label className="field-label">Transition Effect</label>
+            <select className="select" value={lsEffect} onChange={(e) => setLsEffect(e.target.value as "slide" | "fade")}>
+              <option value="slide">Slide</option>
+              <option value="fade">Fade</option>
+            </select>
           </div>
           <div>
-            <label className="field-label">Schedule End (optional)</label>
-            <input className="input" type="datetime-local" value={endAtInput} onChange={(e) => setEndAtInput(e.target.value)} />
+            <label className="field-label">Slide Interval (2–30s)</label>
+            <input className="input" type="number" min={2} max={30} value={lsInterval} onChange={(e) => setLsInterval(Number(e.target.value))} />
           </div>
-          <button className="btn btn-primary" disabled={uploading} type="submit">
-            {uploading ? "Uploading Image..." : "Publish Banner"}
-          </button>
+          <div style={{ display: "flex", alignItems: "flex-end" }}>
+            <button className="btn btn-primary" disabled={savingSliderCfg} type="submit">Save Auth Slider Settings</button>
+          </div>
         </form>
       </div>
-      <div className="card">
-        <h3>Active Banners ({p.banners.length})</h3>
-        <table>
-          <thead><tr><th>Title</th><th>Placement</th><th>Active</th><th>Action</th></tr></thead>
-          <tbody>
-            {p.banners.map((b) => (
-              <tr key={b.id}>
-                <td>{b.titleEn}</td>
-                <td><span className="pill warn">{b.placement || "home"}</span></td>
-                <td>{String(b.active)}</td>
-                <td className="row-actions">
-                  <button
-                    className="btn"
-                    onClick={async () => {
-                      await updateDoc(doc(db, "banners", b.id), { active: !b.active, updatedAt: serverTimestamp() });
-                      await p.refreshData();
-                    }}
-                  >
-                    Toggle
-                  </button>
-                  <button
-                    className="btn btn-danger"
-                    onClick={async () => {
-                      await deleteDoc(doc(db, "banners", b.id));
-                      p.notify("Banner deleted");
-                      await p.refreshData();
-                    }}
-                  >
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+
+      {editingBanner && (
+        <div className="card" style={{ borderColor: "#6366f1" }}>
+          <h3>Edit Banner: {editingBanner.titleEn}</h3>
+          <form onSubmit={saveBannerEdit} className="form-grid">
+            <input className="input" placeholder="Title (EN)" value={ebTitleEn} onChange={(e) => setEbTitleEn(e.target.value)} required />
+            <input className="input" placeholder="Subtitle (EN)" value={ebSubtitleEn} onChange={(e) => setEbSubtitleEn(e.target.value)} />
+            <input className="input" placeholder="Image URL" value={ebImageUrl} onChange={(e) => setEbImageUrl(e.target.value)} />
+            <select className="select" value={ebPlacement} onChange={(e) => setEbPlacement(e.target.value as "home" | "auth")}>
+              <option value="home">Home Screen Slider</option>
+              <option value="auth">Login & Register Slider</option>
+            </select>
+            <input className="input" type="number" placeholder="Order" value={ebOrder} onChange={(e) => setEbOrder(Number(e.target.value))} />
+            <label><input type="checkbox" checked={ebActive} onChange={(e) => setEbActive(e.target.checked)} /> Active</label>
+            <div className="row-actions">
+              <button className="btn btn-primary" type="submit">Save Banner Changes</button>
+              <button className="btn" type="button" onClick={() => setEditingBanner(null)}>Cancel</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <div className="grid-2">
+        <div className="card">
+          <h3>Add Slider Banner (Home / Auth)</h3>
+          <form onSubmit={addBanner} className="form-grid">
+            <select className="select" value={placement} onChange={(e) => setPlacement(e.target.value as "home" | "auth")}>
+              <option value="home">Home Screen Slider</option>
+              <option value="auth">Login & Register Slider (Max 3 slides shown)</option>
+            </select>
+            <input className="input" placeholder="Title (EN)" value={titleEn} onChange={(e) => setTitleEn(e.target.value)} required />
+            <input className="input" placeholder="Title (BN)" value={titleBn} onChange={(e) => setTitleBn(e.target.value)} />
+            <input className="input" placeholder="Image URL (optional)" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} />
+            <div>
+              <label className="field-label">Or Upload via ImageBB</label>
+              <input
+                className="input"
+                type="file"
+                accept="image/*"
+                disabled={uploading}
+                onChange={(e) => handleImageUpload(e.target.files?.[0] || null)}
+              />
+            </div>
+            <input className="input" placeholder="Deep Link" value={deepLink} onChange={(e) => setDeepLink(e.target.value)} />
+            <div>
+              <label className="field-label">Schedule Start (optional)</label>
+              <input className="input" type="datetime-local" value={startAtInput} onChange={(e) => setStartAtInput(e.target.value)} />
+            </div>
+            <div>
+              <label className="field-label">Schedule End (optional)</label>
+              <input className="input" type="datetime-local" value={endAtInput} onChange={(e) => setEndAtInput(e.target.value)} />
+            </div>
+            <button className="btn btn-primary" disabled={uploading} type="submit">
+              {uploading ? "Uploading Image..." : "Publish Banner"}
+            </button>
+          </form>
+        </div>
+        <div className="card">
+          <h3>Active Banners ({p.banners.length})</h3>
+          <table>
+            <thead><tr><th>Title</th><th>Placement</th><th>Active</th><th>Action</th></tr></thead>
+            <tbody>
+              {p.banners.map((b) => (
+                <tr key={b.id}>
+                  <td>{b.titleEn}</td>
+                  <td><span className="pill warn">{b.placement || "home"}</span></td>
+                  <td>{String(b.active)}</td>
+                  <td className="row-actions">
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => {
+                        setEditingBanner(b);
+                        setEbTitleEn(String(b.titleEn || ""));
+                        setEbSubtitleEn(String(b.subtitleEn || ""));
+                        setEbImageUrl(String(b.imageUrl || ""));
+                        setEbPlacement(b.placement === "auth" ? "auth" : "home");
+                        setEbOrder(Number(b.order || 0));
+                        setEbActive(b.active !== false);
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={async () => {
+                        await updateDoc(doc(db, "banners", b.id), { active: !b.active, updatedAt: serverTimestamp() });
+                        await p.refreshData();
+                      }}
+                    >
+                      Toggle
+                    </button>
+                    <button
+                      className="btn btn-danger"
+                      onClick={async () => {
+                        await deleteDoc(doc(db, "banners", b.id));
+                        p.notify("Banner deleted");
+                        await p.refreshData();
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
@@ -777,15 +1043,78 @@ export function NotificationsSection({ p }: { p: AdminSharedProps }) {
   const [bodyEn, setBodyEn] = useState("");
   const [bodyBn, setBodyBn] = useState("");
   const [category, setCategory] = useState("announcements");
+  const [deepLink, setDeepLink] = useState("notifications");
+  const [targetAudience, setTargetAudience] = useState<"all" | "user">("all");
+  const [targetUserId, setTargetUserId] = useState("");
+  const [sendMode, setSendMode] = useState<"now" | "schedule">("now");
+  const [scheduleDatetime, setScheduleDatetime] = useState(() => {
+    const dt = new Date(Date.now() + 15 * 60 * 1000);
+    dt.setMinutes(dt.getMinutes() - dt.getTimezoneOffset());
+    return dt.toISOString().slice(0, 16);
+  });
+
+  const [vapidKey, setVapidKey] = useState(
+    () => String(p.pushConfig?.webPushVapidKey || WEB_PUSH_VAPID_KEY)
+  );
+  const [pushEnabled, setPushEnabled] = useState(
+    () => p.pushConfig?.pushEnabled !== false
+  );
+  const [autoDispatchScheduled, setAutoDispatchScheduled] = useState(
+    () => p.pushConfig?.autoDispatchScheduled !== false
+  );
+
+  useEffect(() => {
+    setVapidKey(String(p.pushConfig?.webPushVapidKey || WEB_PUSH_VAPID_KEY));
+    setPushEnabled(p.pushConfig?.pushEnabled !== false);
+    setAutoDispatchScheduled(p.pushConfig?.autoDispatchScheduled !== false);
+  }, [p.pushConfig]);
+
+  const [statusFilter, setStatusFilter] = useState<"all" | "scheduled" | "sent">("all");
+  const [editing, setEditing] = useState<Record<string, any> | null>(null);
+  const [editTitleEn, setEditTitleEn] = useState("");
+  const [editTitleBn, setEditTitleBn] = useState("");
+  const [editBodyEn, setEditBodyEn] = useState("");
+  const [editBodyBn, setEditBodyBn] = useState("");
+  const [editCategory, setEditCategory] = useState("announcements");
+  const [editDeepLink, setEditDeepLink] = useState("notifications");
+  const [editAudience, setEditAudience] = useState<"all" | "user">("all");
+  const [editTargetUid, setEditTargetUid] = useState("");
+  const [editScheduleDatetime, setEditScheduleDatetime] = useState("");
+  const [editResendPush, setEditResendPush] = useState(false);
+
   const [busy, setBusy] = useState(false);
 
-  async function dispatch(mode: "push" | "in_app", e: React.FormEvent) {
+  async function publishOrSchedule(e: React.FormEvent) {
     e.preventDefault();
+    if (targetAudience === "user" && !targetUserId.trim()) {
+      p.notify("Target User UID is required for single-user push.");
+      return;
+    }
+    const scheduledAtMs =
+      sendMode === "schedule" ? new Date(scheduleDatetime).getTime() || 0 : 0;
+    if (sendMode === "schedule" && scheduledAtMs <= Date.now() + 2000) {
+      p.notify("Choose a future date & time to schedule.");
+      return;
+    }
     setBusy(true);
     try {
-      const fn = httpsCallable(functions, mode === "push" ? "sendPushCampaign" : "publishInAppNotice");
-      const res: any = await fn({ titleEn, titleBn, bodyEn, bodyBn, category });
-      p.notify(`${mode === "push" ? "Push & Inbox" : "In-App Notice"} delivered to ${res.data.deliveredUsers} user(s).`);
+      const fn = httpsCallable(functions, "publishOrScheduleNotice");
+      const res: any = await fn({
+        titleEn,
+        titleBn,
+        bodyEn,
+        bodyBn,
+        category,
+        deepLink,
+        scheduledAtMs,
+        targetAudience,
+        targetUserId: targetAudience === "user" ? targetUserId.trim() : "",
+      });
+      p.notify(
+        res.data?.status === "scheduled"
+          ? `Scheduled push campaign for ${new Date(scheduledAtMs).toLocaleString()}.`
+          : `Push & Inbox delivered to ${res.data?.deliveredCount ?? 0} user(s) (FCM ok=${res.data?.fcmSuccess ?? 0}).`
+      );
       setTitleEn("");
       setTitleBn("");
       setBodyEn("");
@@ -798,51 +1127,502 @@ export function NotificationsSection({ p }: { p: AdminSharedProps }) {
     }
   }
 
+  async function sendInAppOnly() {
+    if (!titleEn.trim() || !bodyEn.trim()) return;
+    setBusy(true);
+    try {
+      const fn = httpsCallable(functions, "publishInAppNotice");
+      const res: any = await fn({
+        titleEn,
+        titleBn,
+        bodyEn,
+        bodyBn,
+        category,
+        deepLink,
+        targetAudience,
+        targetUserId: targetAudience === "user" ? targetUserId.trim() : "",
+      });
+      p.notify(`In-App Notice delivered to ${res.data?.deliveredUsers ?? 0} user(s).`);
+      setTitleEn("");
+      setTitleBn("");
+      setBodyEn("");
+      setBodyBn("");
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "In-App dispatch failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startEditing(n: Record<string, any>) {
+    setEditing(n);
+    setEditTitleEn(String(n.titleEn || ""));
+    setEditTitleBn(String(n.titleBn || ""));
+    setEditBodyEn(String(n.bodyEn || ""));
+    setEditBodyBn(String(n.bodyBn || ""));
+    setEditCategory(String(n.category || "announcements"));
+    setEditDeepLink(String(n.deepLink || "notifications"));
+    setEditAudience(n.targetAudience === "user" ? "user" : "all");
+    setEditTargetUid(String(n.targetUserId || ""));
+    setEditResendPush(false);
+    const schedMs = Number(n.scheduledAtMs || 0);
+    if (schedMs > 0) {
+      const dt = new Date(schedMs);
+      dt.setMinutes(dt.getMinutes() - dt.getTimezoneOffset());
+      setEditScheduleDatetime(dt.toISOString().slice(0, 16));
+    } else {
+      setEditScheduleDatetime("");
+    }
+  }
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    setBusy(true);
+    try {
+      const fn = httpsCallable(functions, "editNotice");
+      const schedMs = editScheduleDatetime
+        ? new Date(editScheduleDatetime).getTime() || 0
+        : 0;
+      await fn({
+        notificationId: editing.id,
+        titleEn: editTitleEn,
+        titleBn: editTitleBn,
+        bodyEn: editBodyEn,
+        bodyBn: editBodyBn,
+        category: editCategory,
+        deepLink: editDeepLink,
+        targetAudience: editAudience,
+        targetUserId: editAudience === "user" ? editTargetUid.trim() : "",
+        scheduledAtMs: schedMs,
+        resendPush: editResendPush,
+      });
+      p.notify("Notification updated.");
+      setEditing(null);
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Failed to update notification");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pushNowOrResend(n: Record<string, any>, isResend: boolean) {
+    setBusy(true);
+    try {
+      const fn = httpsCallable(functions, "editNotice");
+      const res: any = await fn({
+        notificationId: n.id,
+        forceSendNow: !isResend,
+        resendPush: isResend,
+      });
+      p.notify(
+        `${isResend ? "Resent" : "Pushed"} "${n.titleEn}" to ${res.data?.deliveredCount ?? 0} user(s).`
+      );
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Push delivery failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeNotice(notificationId: string) {
+    if (!window.confirm("Delete this notification and all user inbox copies?")) return;
+    setBusy(true);
+    try {
+      const fn = httpsCallable(functions, "deleteNotice");
+      await fn({ notificationId });
+      p.notify("Notification deleted.");
+      if (editing?.id === notificationId) setEditing(null);
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Delete failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveWebPushSettings() {
+    setBusy(true);
+    try {
+      const fn = httpsCallable(functions, "savePushConfig");
+      await fn({
+        webPushVapidKey: vapidKey.trim() || WEB_PUSH_VAPID_KEY,
+        pushEnabled,
+        autoDispatchScheduled,
+      });
+      p.notify("Push & Web Push VAPID settings saved.");
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Failed to save push config");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function registerBrowserToken() {
+    setBusy(true);
+    try {
+      const { docId } = await registerWebPushToken(
+        p.actorUid,
+        vapidKey.trim() || WEB_PUSH_VAPID_KEY,
+        p.lang
+      );
+      p.notify(`Browser registered for Web Push (${docId}).`);
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Browser Web Push registration failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function dispatchDueNow() {
+    setBusy(true);
+    try {
+      const fn = httpsCallable(functions, "dispatchDueScheduledNotices");
+      const res: any = await fn({});
+      p.notify(`Dispatched ${res.data?.count ?? 0} due scheduled notification(s).`);
+      await p.refreshData();
+    } catch (err: any) {
+      p.notify(err?.message || "Dispatch failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const filteredNotices = p.notifications.filter((n) => {
+    if (statusFilter === "all") return true;
+    return (n.status || "sent") === statusFilter;
+  });
+
   return (
-    <div className="grid-2">
-      <div className="card">
-        <h3>Compose Push & In-App Campaign</h3>
-        <form onSubmit={(e) => dispatch("push", e)} className="form-grid">
-          <input className="input" placeholder="Title (EN)" value={titleEn} onChange={(e) => setTitleEn(e.target.value)} required />
-          <input className="input" placeholder="Title (BN)" value={titleBn} onChange={(e) => setTitleBn(e.target.value)} />
-          <textarea className="textarea" placeholder="Body (EN)" value={bodyEn} onChange={(e) => setBodyEn(e.target.value)} required />
-          <textarea className="textarea" placeholder="Body (BN)" value={bodyBn} onChange={(e) => setBodyBn(e.target.value)} />
-          <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="announcements">announcements</option>
-            <option value="exams">exams</option>
-            <option value="results">results</option>
-            <option value="learning_benefits">learning_benefits</option>
-            <option value="support">support</option>
-          </select>
-          <div className="row-actions">
-            <button className="btn btn-primary" disabled={busy} type="submit">
-              {busy ? "Dispatching..." : "Send FCM + Inbox"}
-            </button>
-            <button
-              className="btn"
-              disabled={busy || !titleEn.trim() || !bodyEn.trim()}
-              type="button"
-              onClick={(e) => dispatch("in_app", e)}
-            >
-              In-App Notice Only
-            </button>
+    <div className="form-grid" style={{ gap: 16 }}>
+      <div className="grid-2">
+        <div className="card">
+          <h3>Compose / Schedule Push Notification</h3>
+          <form onSubmit={publishOrSchedule} className="form-grid">
+            <input className="input" placeholder="Title (EN)" value={titleEn} onChange={(e) => setTitleEn(e.target.value)} required />
+            <input className="input" placeholder="Title (BN)" value={titleBn} onChange={(e) => setTitleBn(e.target.value)} />
+            <textarea className="textarea" placeholder="Body (EN)" value={bodyEn} onChange={(e) => setBodyEn(e.target.value)} required />
+            <textarea className="textarea" placeholder="Body (BN)" value={bodyBn} onChange={(e) => setBodyBn(e.target.value)} />
+            <div className="grid-2">
+              <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
+                <option value="announcements">announcements</option>
+                <option value="exams">exams</option>
+                <option value="results">results</option>
+                <option value="learning_benefits">learning_benefits</option>
+                <option value="support">support</option>
+              </select>
+              <select className="select" value={deepLink} onChange={(e) => setDeepLink(e.target.value)}>
+                <option value="notifications">Deep link: notifications</option>
+                <option value="home">Deep link: home</option>
+                <option value="explore">Deep link: explore</option>
+                <option value="wallet">Deep link: wallet</option>
+                <option value="leaderboard">Deep link: leaderboard</option>
+              </select>
+            </div>
+            <div className="grid-2">
+              <select
+                className="select"
+                value={targetAudience}
+                onChange={(e) => setTargetAudience(e.target.value as "all" | "user")}
+              >
+                <option value="all">Audience: All Users</option>
+                <option value="user">Audience: Specific User UID</option>
+              </select>
+              <select
+                className="select"
+                value={sendMode}
+                onChange={(e) => setSendMode(e.target.value as "now" | "schedule")}
+              >
+                <option value="now">Mode: Push Immediately</option>
+                <option value="schedule">Mode: Schedule for Later</option>
+              </select>
+            </div>
+            {targetAudience === "user" && (
+              <input
+                className="input"
+                placeholder="Target User UID"
+                value={targetUserId}
+                onChange={(e) => setTargetUserId(e.target.value)}
+                required
+              />
+            )}
+            {sendMode === "schedule" && (
+              <label className="metric-label">
+                Scheduled Local Date & Time
+                <input
+                  type="datetime-local"
+                  className="input"
+                  value={scheduleDatetime}
+                  onChange={(e) => setScheduleDatetime(e.target.value)}
+                  required
+                />
+              </label>
+            )}
+            <div className="row-actions">
+              <button className="btn btn-primary" disabled={busy} type="submit">
+                {busy
+                  ? "Processing..."
+                  : sendMode === "schedule"
+                  ? "Schedule Push + Inbox"
+                  : "Send FCM + In-App Alert"}
+              </button>
+              <button
+                className="btn"
+                disabled={busy || !titleEn.trim() || !bodyEn.trim()}
+                type="button"
+                onClick={sendInAppOnly}
+              >
+                In-App Notice Only
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <div className="card">
+          <h3>Web Push Certificate (VAPID) & Devices</h3>
+          <div className="form-grid">
+            <label className="metric-label">
+              Web Push Certificate Key (VAPID)
+              <input
+                className="input mono"
+                value={vapidKey}
+                onChange={(e) => setVapidKey(e.target.value)}
+              />
+            </label>
+            <label className="row-actions">
+              <input
+                type="checkbox"
+                checked={pushEnabled}
+                onChange={(e) => setPushEnabled(e.target.checked)}
+              />
+              <span>FCM Push Enabled Globally</span>
+            </label>
+            <label className="row-actions">
+              <input
+                type="checkbox"
+                checked={autoDispatchScheduled}
+                onChange={(e) => setAutoDispatchScheduled(e.target.checked)}
+              />
+              <span>Auto-Dispatch Scheduled Notifications (Every 1 min)</span>
+            </label>
+            <div className="row-actions" style={{ flexWrap: "wrap" }}>
+              <button className="btn btn-primary" disabled={busy} type="button" onClick={saveWebPushSettings}>
+                Save Push Config
+              </button>
+              <button className="btn" disabled={busy} type="button" onClick={registerBrowserToken}>
+                Register Browser Web Push
+              </button>
+              <button className="btn" disabled={busy} type="button" onClick={dispatchDueNow}>
+                Dispatch Due Scheduled Now
+              </button>
+            </div>
           </div>
-        </form>
+
+          <h4 style={{ marginTop: 18, marginBottom: 8 }}>
+            Registered FCM Devices ({p.fcmInstallations.length})
+          </h4>
+          <div className="table-wrap" style={{ maxHeight: 220, overflowY: "auto" }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Platform</th>
+                  <th>User UID</th>
+                  <th>Token Preview</th>
+                  <th>Lang</th>
+                </tr>
+              </thead>
+              <tbody>
+                {p.fcmInstallations.map((inst) => (
+                  <tr key={inst.id}>
+                    <td><span className="pill ok">{inst.platform || "android"}</span></td>
+                    <td className="mono">{String(inst.userId || "").slice(0, 14)}</td>
+                    <td className="mono">{String(inst.token || "").slice(0, 16)}…</td>
+                    <td>{inst.language || "en"}</td>
+                  </tr>
+                ))}
+                {p.fcmInstallations.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="metric-label">No FCM devices registered yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
+
+      {editing && (
+        <div className="card">
+          <h3>Edit Notification: {editing.titleEn}</h3>
+          <form onSubmit={saveEdit} className="form-grid">
+            <div className="grid-2">
+              <input className="input" placeholder="Title (EN)" value={editTitleEn} onChange={(e) => setEditTitleEn(e.target.value)} required />
+              <input className="input" placeholder="Title (BN)" value={editTitleBn} onChange={(e) => setEditTitleBn(e.target.value)} />
+            </div>
+            <div className="grid-2">
+              <textarea className="textarea" placeholder="Body (EN)" value={editBodyEn} onChange={(e) => setEditBodyEn(e.target.value)} required />
+              <textarea className="textarea" placeholder="Body (BN)" value={editBodyBn} onChange={(e) => setEditBodyBn(e.target.value)} />
+            </div>
+            <div className="grid-2">
+              <select className="select" value={editCategory} onChange={(e) => setEditCategory(e.target.value)}>
+                <option value="announcements">announcements</option>
+                <option value="exams">exams</option>
+                <option value="results">results</option>
+                <option value="learning_benefits">learning_benefits</option>
+                <option value="support">support</option>
+              </select>
+              <select className="select" value={editDeepLink} onChange={(e) => setEditDeepLink(e.target.value)}>
+                <option value="notifications">notifications</option>
+                <option value="home">home</option>
+                <option value="explore">explore</option>
+                <option value="wallet">wallet</option>
+                <option value="leaderboard">leaderboard</option>
+              </select>
+            </div>
+            <div className="grid-2">
+              <select
+                className="select"
+                value={editAudience}
+                onChange={(e) => setEditAudience(e.target.value as "all" | "user")}
+              >
+                <option value="all">Audience: All Users</option>
+                <option value="user">Audience: Specific User UID</option>
+              </select>
+              <input
+                type="datetime-local"
+                className="input"
+                value={editScheduleDatetime}
+                onChange={(e) => setEditScheduleDatetime(e.target.value)}
+                title="Optional schedule date & time (leave empty to keep immediate)"
+              />
+            </div>
+            {editAudience === "user" && (
+              <input
+                className="input"
+                placeholder="Target User UID"
+                value={editTargetUid}
+                onChange={(e) => setEditTargetUid(e.target.value)}
+                required
+              />
+            )}
+            <label className="row-actions">
+              <input
+                type="checkbox"
+                checked={editResendPush}
+                onChange={(e) => setEditResendPush(e.target.checked)}
+              />
+              <span>Re-send FCM system push & live in-app alert immediately after saving</span>
+            </label>
+            <div className="row-actions">
+              <button className="btn btn-primary" disabled={busy} type="submit">Save Changes</button>
+              <button className="btn" type="button" onClick={() => setEditing(null)}>Cancel</button>
+            </div>
+          </form>
+        </div>
+      )}
+
       <div className="card">
-        <h3>Campaign History ({p.notifications.length})</h3>
-        <table>
-          <thead><tr><th>Title</th><th>Category</th><th>Status</th></tr></thead>
-          <tbody>
-            {p.notifications.map((n) => (
-              <tr key={n.id}>
-                <td>{n.titleEn}</td>
-                <td>{n.category}</td>
-                <td><span className="pill ok">{n.status}</span></td>
-              </tr>
+        <div className="row-actions" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+          <h3 style={{ margin: 0 }}>Campaign History & Scheduled Queue ({filteredNotices.length})</h3>
+          <div className="row-actions">
+            {(["all", "scheduled", "sent"] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                className={`btn ${statusFilter === st ? "btn-primary" : ""}`}
+                onClick={() => setStatusFilter(st)}
+              >
+                {st.toUpperCase()}
+              </button>
             ))}
-          </tbody>
-        </table>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Title & Preview</th>
+                <th>Category</th>
+                <th>Audience</th>
+                <th>Schedule / Sent</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredNotices.map((n) => (
+                <tr key={n.id}>
+                  <td>
+                    <strong>{n.titleEn}</strong>
+                    <div className="metric-label">{String(n.bodyEn || "").slice(0, 80)}</div>
+                  </td>
+                  <td>{n.category || "announcements"}</td>
+                  <td>
+                    {n.targetAudience === "user"
+                      ? `User (${String(n.targetUserId || "").slice(0, 10)})`
+                      : "All Users"}
+                  </td>
+                  <td className="mono">
+                    {n.status === "scheduled" && n.scheduledAtMs
+                      ? new Date(Number(n.scheduledAtMs)).toLocaleString()
+                      : n.sentAtMs
+                      ? new Date(Number(n.sentAtMs)).toLocaleString()
+                      : "Immediate"}
+                  </td>
+                  <td>
+                    <span className={`pill ${n.status === "scheduled" ? "warn" : "ok"}`}>
+                      {n.status || "sent"}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="row-actions">
+                      <button className="btn" disabled={busy} type="button" onClick={() => startEditing(n)}>
+                        Edit
+                      </button>
+                      {n.status === "scheduled" ? (
+                        <button
+                          className="btn btn-primary"
+                          disabled={busy}
+                          type="button"
+                          onClick={() => pushNowOrResend(n, false)}
+                        >
+                          Push Now
+                        </button>
+                      ) : (
+                        <button
+                          className="btn"
+                          disabled={busy}
+                          type="button"
+                          onClick={() => pushNowOrResend(n, true)}
+                        >
+                          Resend
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-danger"
+                        disabled={busy}
+                        type="button"
+                        onClick={() => removeNotice(n.id)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {filteredNotices.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="metric-label">No notifications match this filter.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

@@ -256,6 +256,11 @@ class AuthValidatorAndViewModelTest {
         assertEquals(true, persistedRemember)
         assertEquals("student@example.com", persistedEmail)
         assertEquals(EnglishStrings.errWrongCredentials, vm.uiState.value.bannerError)
+        assertTrue(vm.uiState.value.bannerIsForEmailForm)
+
+        vm.onLoginPasswordChanged("NewPass2")
+        assertNull(vm.uiState.value.bannerError)
+        assertFalse(vm.uiState.value.bannerIsForEmailForm)
     }
 
     @Test
@@ -446,5 +451,38 @@ class AuthValidatorAndViewModelTest {
         composeRule.onNodeWithTag("verify_resend_button").performScrollTo().performClick()
         assertTrue(checkCount >= 1)
         assertEquals(1, resendCount)
+    }
+
+    @Test
+    fun `login screen renders inline error banner near login button on credential failure`() {
+        composeRule.setContent {
+            OnlineQuizTheme {
+                CompositionLocalProvider(
+                    LocalAppLanguage provides AppLanguage.ENGLISH,
+                    LocalAppStrings provides EnglishStrings
+                ) {
+                    LoginScreen(
+                        uiState = AuthUiState(
+                            loginEmail = "user@example.com",
+                            bannerError = EnglishStrings.errWrongCredentials,
+                            bannerIsForEmailForm = true
+                        ),
+                        onSelectLanguage = {},
+                        onEmailChanged = {},
+                        onPasswordChanged = {},
+                        onTogglePasswordVisibility = {},
+                        onRememberMeChanged = {},
+                        onForgotPasswordClick = {},
+                        onLoginClick = {},
+                        onGoogleClick = {},
+                        onFacebookClick = {},
+                        onNavigateToRegister = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("login_email_error_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(EnglishStrings.errWrongCredentials).assertIsDisplayed()
     }
 }

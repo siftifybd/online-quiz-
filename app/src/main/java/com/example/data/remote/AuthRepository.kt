@@ -100,8 +100,7 @@ class AuthRepository(
     constructor(context: Context) : this(
         auth = Firebase.auth,
         quizRepository = runCatching {
-            val dbId = context.applicationContext.getString(R.string.firestore_database_id)
-            QuizRepository(FirebaseFirestore.getInstance(dbId), Firebase.auth)
+            QuizRepository(FirestoreProvider.get(context), Firebase.auth)
         }.getOrNull()
     )
 
@@ -116,7 +115,9 @@ class AuthRepository(
         preferredLanguage: String
     ): AuthOpResult<FirebaseUser> {
         return try {
-            val result = auth.signInWithEmailAndPassword(email.trim(), password).await()
+            val cleanEmail = email.trim()
+            val cleanPassword = password.replace("\r", "").replace("\n", "")
+            val result = auth.signInWithEmailAndPassword(cleanEmail, cleanPassword).await()
             val user = result.user
                 ?: return AuthOpResult.Failure(AuthErrorCode.UNKNOWN, "Authentication succeeded without user")
             syncProfileSilently(
@@ -404,6 +405,15 @@ class AuthRepository(
     ) {
         scope.launch {
             withContext(NonCancellable) {
+                val signedOutUid = auth.currentUser?.uid
+                if (!signedOutUid.isNullOrBlank()) {
+                    runCatching {
+                        com.example.core.notifications.OnlineQuizMessagingService.unregisterCurrentInstallation(
+                            context = auth.app.applicationContext,
+                            userId = signedOutUid
+                        )
+                    }
+                }
                 try {
                     credentialManager.clearCredentialState(ClearCredentialStateRequest())
                 } catch (e: Exception) {
@@ -468,7 +478,12 @@ class AuthRepository(
         if (e is FirebaseAuthException) {
             return when (e.errorCode) {
                 "ERROR_INVALID_EMAIL" -> AuthOpResult.Failure(AuthErrorCode.INVALID_EMAIL, e.localizedMessage)
-                "ERROR_WRONG_PASSWORD", "ERROR_USER_NOT_FOUND", "ERROR_INVALID_CREDENTIAL" ->
+                "ERROR_WRONG_PASSWORD",
+                "ERROR_USER_NOT_FOUND",
+                "ERROR_INVALID_CREDENTIAL",
+                "ERROR_INVALID_LOGIN_CREDENTIALS",
+                "INVALID_LOGIN_CREDENTIALS",
+                "ERROR_MISSING_PASSWORD" ->
                     AuthOpResult.Failure(AuthErrorCode.WRONG_CREDENTIALS, e.localizedMessage)
                 "ERROR_EMAIL_ALREADY_IN_USE" -> AuthOpResult.Failure(AuthErrorCode.EMAIL_ALREADY_IN_USE, e.localizedMessage)
                 "ERROR_USER_DISABLED" -> AuthOpResult.Failure(AuthErrorCode.USER_DISABLED, e.localizedMessage)
@@ -479,6 +494,9 @@ class AuthRepository(
         }
         val msg = e.message.orEmpty()
         val code = when {
+            msg.contains("auth credential is incorrect", ignoreCase = true) ||
+                msg.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true) ||
+                msg.contains("INVALID_CREDENTIAL", ignoreCase = true) -> AuthErrorCode.WRONG_CREDENTIALS
             msg.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) ||
                 msg.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) -> AuthErrorCode.PROVIDER_NOT_CONFIGURED
             msg.contains("network", ignoreCase = true) -> AuthErrorCode.NETWORK_ERROR

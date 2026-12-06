@@ -17,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -50,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,8 +60,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.core.common.EmptyStateView
 import com.example.core.common.ErrorStateCard
@@ -79,8 +85,10 @@ import com.example.data.model.PackUnlockItem
 import com.example.data.model.QuizResult
 import com.example.data.model.QuizSheet
 import com.example.data.model.SubjectItem
+import com.example.data.model.WalletConfig
 import com.example.feature.home.QuizSheetCard
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExploreScreen(
     subjectsState: UiState<List<SubjectItem>>,
@@ -93,10 +101,13 @@ fun ExploreScreen(
     onClearSearches: () -> Unit = {},
     onOpenQrScanner: () -> Unit = {},
     onSelectQuiz: (QuizSheet) -> Unit,
-    onLookupByCode: (String) -> Unit
+    onLookupByCode: (String) -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     val s = strings()
     val lang = LocalAppLanguage.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var query by remember { mutableStateOf("") }
     var selectedSubjectId by remember(initialSubjectId) { mutableStateOf(initialSubjectId) }
     var selectedCategoryId by remember(initialSubjectId) { mutableStateOf<String?>(null) }
@@ -178,10 +189,15 @@ fun ExploreScreen(
         )
     }
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = sheetsState is UiState.Loading,
+        onRefresh = onRetry,
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -230,6 +246,14 @@ fun ExploreScreen(
                 },
                 placeholder = { Text(s.searchQuizzesHint) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        if (query.isNotBlank()) onSaveSearch(query.trim())
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                    }
+                ),
                 modifier = Modifier.fillMaxWidth().testTag("explore_search_input")
             )
         }
@@ -414,7 +438,7 @@ fun ExploreScreen(
 
         when (sheetsState) {
             is UiState.Loading -> item { SkeletonCard(heightDp = 112) }
-            is UiState.Error -> item { ErrorStateCard(sheetsState.message, onRetry = {}) }
+            is UiState.Error -> item { ErrorStateCard(sheetsState.message, onRetry = onRetry) }
             is UiState.Success -> {
                 if (filtered.isEmpty()) {
                     item { EmptyStateView(title = s.emptyTitle, subtitle = s.emptySubtitle) }
@@ -433,6 +457,7 @@ fun ExploreScreen(
             }
         }
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -445,6 +470,7 @@ fun QuizDetailScreen(
     learningPointsAccount: LearningPointsAccount? = null,
     walletBalance: Double = 0.0,
     walletEnabled: Boolean = true,
+    walletConfig: WalletConfig = WalletConfig(),
     isBusy: Boolean,
     onBack: () -> Unit,
     onStartQuiz: () -> Unit,
@@ -641,7 +667,8 @@ fun QuizDetailScreen(
                         }
 
                         if (sheet.accessType == "paid_pack") {
-                            if (walletEnabled && sheet.priceBdt > 0.0) {
+                            val paymentChannelsEnabled = walletConfig.manualPaymentEnabled || walletConfig.autoPaymentEnabled
+                            if (walletEnabled && paymentChannelsEnabled && sheet.priceBdt > 0.0) {
                                 val hasEnough = walletBalance >= sheet.priceBdt
                                 Button(
                                     onClick = { onUnlockWithWallet(sheet.id) },
@@ -662,13 +689,24 @@ fun QuizDetailScreen(
                                     color = if (hasEnough) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
                                 )
                             } else {
-                                OutlinedButton(
-                                    onClick = { showGatewayDialog = true },
-                                    modifier = Modifier.fillMaxWidth().testTag("payment_gateway_info_btn")
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth().testTag("payments_coming_soon_banner")
                                 ) {
-                                    Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("bKash / Nagad / SSLCommerz / Play Billing")
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = s.paymentsComingSoonTitle,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = s.paymentsUnavailableNotice,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -698,6 +736,14 @@ fun QuizDetailScreen(
                     Text(s.rulesTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     RuleRow(s.questionsLabel, formatNumberForLanguage(sheet.questionCount, lang))
                     RuleRow(s.durationLabel, "${formatNumberForLanguage(sheet.durationSeconds / 60, lang)} min")
+                    if (sheet.perQuestionSeconds > 0L) {
+                        RuleRow(s.perQuestionTimerLabel, "${formatNumberForLanguage(sheet.perQuestionSeconds, lang)}s")
+                    }
+                    RuleRow(
+                        s.generationModeLabel,
+                        if (sheet.generationMode == "personalized" || sheet.generationMode == "unique") s.generationModePersonalized
+                        else s.generationModeCommon
+                    )
                     RuleRow(s.marksLabel, sheet.marksPerQuestion.toString())
                     RuleRow(s.negativeMarksLabel, sheet.negativeMarks.toString())
                     RuleRow(s.attemptLimitLabel, "$attemptsUsed / ${sheet.attemptLimit}")
@@ -730,13 +776,21 @@ fun QuizDetailScreen(
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(s.networkLossWarning, style = MaterialTheme.typography.bodySmall)
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(s.networkLossWarning, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (sheet.secureScreenEnabled) {
+                        Text(
+                            text = s.screenProtectionDisclosure,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 

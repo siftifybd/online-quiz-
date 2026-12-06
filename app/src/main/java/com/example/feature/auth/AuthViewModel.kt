@@ -64,7 +64,8 @@ data class AuthUiState(
     // Submission & global error state
     val activeProvider: ActiveAuthProvider = ActiveAuthProvider.NONE,
     val bannerError: String? = null,
-    val bannerSuccess: String? = null
+    val bannerSuccess: String? = null,
+    val bannerIsForEmailForm: Boolean = false
 ) {
     val isSubmitting: Boolean
         get() = activeProvider != ActiveAuthProvider.NONE
@@ -104,7 +105,7 @@ class AuthViewModel(
     }
 
     fun clearBanner() {
-        _uiState.update { it.copy(bannerError = null, bannerSuccess = null) }
+        _uiState.update { it.copy(bannerError = null, bannerSuccess = null, bannerIsForEmailForm = false) }
     }
 
     fun clearSensitiveFields() {
@@ -115,6 +116,7 @@ class AuthViewModel(
                 regConfirmPassword = "",
                 bannerError = null,
                 bannerSuccess = null,
+                bannerIsForEmailForm = false,
                 activeProvider = ActiveAuthProvider.NONE
             )
         }
@@ -124,13 +126,13 @@ class AuthViewModel(
 
     fun onLoginEmailChanged(value: String) {
         _uiState.update {
-            it.copy(loginEmail = value, loginEmailError = null, bannerError = null)
+            it.copy(loginEmail = value, loginEmailError = null, bannerError = null, bannerIsForEmailForm = false)
         }
     }
 
     fun onLoginPasswordChanged(value: String) {
         _uiState.update {
-            it.copy(loginPassword = value, loginPasswordError = null, bannerError = null)
+            it.copy(loginPassword = value, loginPasswordError = null, bannerError = null, bannerIsForEmailForm = false)
         }
     }
 
@@ -221,19 +223,33 @@ class AuthViewModel(
 
         val strings = stringsFor(language)
         viewModelScope.launch {
-            _uiState.update { it.copy(activeProvider = ActiveAuthProvider.EMAIL_LOGIN, bannerError = null) }
+            _uiState.update {
+                it.copy(
+                    activeProvider = ActiveAuthProvider.EMAIL_LOGIN,
+                    bannerError = null,
+                    bannerIsForEmailForm = false
+                )
+            }
             onPersistRememberMe(snapshot.rememberMe, snapshot.loginEmail.trim())
 
             when (val res = authGateway.signInWithEmail(snapshot.loginEmail.trim(), snapshot.loginPassword, language.code)) {
                 is AuthOpResult.Success -> {
-                    _uiState.update { it.copy(activeProvider = ActiveAuthProvider.NONE, loginPassword = "") }
+                    _uiState.update {
+                        it.copy(
+                            activeProvider = ActiveAuthProvider.NONE,
+                            loginPassword = "",
+                            bannerError = null,
+                            bannerIsForEmailForm = false
+                        )
+                    }
                     onSuccess()
                 }
                 is AuthOpResult.Failure -> {
                     _uiState.update {
                         it.copy(
                             activeProvider = ActiveAuthProvider.NONE,
-                            bannerError = mapAuthError(res.code, res.rawMessage, strings)
+                            bannerError = mapAuthError(res.code, res.rawMessage, strings),
+                            bannerIsForEmailForm = true
                         )
                     }
                 }
@@ -241,13 +257,17 @@ class AuthViewModel(
         }
     }
 
-    fun submitEmailRegistration(language: AppLanguage, onRegistered: () -> Unit = {}) {
+    fun submitEmailRegistration(
+        language: AppLanguage,
+        requirePhone: Boolean = false,
+        onRegistered: () -> Unit = {}
+    ) {
         val snapshot = _uiState.value
         if (snapshot.isSubmitting) return
 
         val nameErr = AuthValidator.validateFullName(snapshot.regFullName)
         val emailErr = AuthValidator.validateEmail(snapshot.regEmail)
-        val phoneErr = AuthValidator.validatePhoneOptional(snapshot.regPhone)
+        val phoneErr = AuthValidator.validatePhone(snapshot.regPhone, required = requirePhone)
         val passErr = AuthValidator.validatePasswordForRegistration(snapshot.regPassword)
         val confirmErr = AuthValidator.validateConfirmPassword(snapshot.regPassword, snapshot.regConfirmPassword)
         val termsErr = AuthValidator.validateTermsAccepted(snapshot.regTermsAccepted)
@@ -346,7 +366,7 @@ class AuthViewModel(
     }
 
     fun setExternalProviderLoading(provider: ActiveAuthProvider) {
-        _uiState.update { it.copy(activeProvider = provider, bannerError = null) }
+        _uiState.update { it.copy(activeProvider = provider, bannerError = null, bannerIsForEmailForm = false) }
     }
 
     fun onExternalProviderError(code: AuthErrorCode, rawMessage: String?, language: AppLanguage) {
@@ -354,7 +374,8 @@ class AuthViewModel(
         _uiState.update {
             it.copy(
                 activeProvider = ActiveAuthProvider.NONE,
-                bannerError = mapAuthError(code, rawMessage, strings)
+                bannerError = mapAuthError(code, rawMessage, strings),
+                bannerIsForEmailForm = false
             )
         }
     }
@@ -473,6 +494,7 @@ class AuthViewModel(
             AuthValidationError.NAME_REQUIRED -> strings.errNameRequired
             AuthValidationError.EMAIL_INVALID -> strings.errEmailInvalid
             AuthValidationError.PHONE_INVALID -> strings.errPhoneInvalid
+            AuthValidationError.PHONE_REQUIRED -> strings.phoneRequiredError
             AuthValidationError.PASSWORD_WEAK -> strings.errPasswordWeak
             AuthValidationError.PASSWORD_MISMATCH -> strings.errPasswordMismatch
             AuthValidationError.TERMS_REQUIRED -> strings.errTermsRequired

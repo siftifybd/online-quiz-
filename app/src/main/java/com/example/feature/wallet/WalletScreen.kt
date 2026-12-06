@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -183,6 +184,7 @@ fun WalletScreen(
             sheets = sheets,
             isBusy = isBusy,
             onBack = onBack,
+            onRefreshWallet = onRefreshWallet,
             onOpenDashboard = { subRoute = WalletSubRoute.DASHBOARD },
             onOpenAddMoney = { subRoute = WalletSubRoute.ADD_MONEY },
             onOpenWithdraw = { subRoute = WalletSubRoute.WITHDRAW },
@@ -210,6 +212,7 @@ private fun WalletHomeContent(
     sheets: List<QuizSheet>,
     isBusy: Boolean,
     onBack: () -> Unit,
+    onRefreshWallet: () -> Unit = {},
     onOpenDashboard: () -> Unit,
     onOpenAddMoney: () -> Unit,
     onOpenWithdraw: () -> Unit,
@@ -221,10 +224,15 @@ private fun WalletHomeContent(
     val lang = LocalAppLanguage.current
     var couponInput by remember { mutableStateOf("") }
     var showCouponsSheet by remember { mutableStateOf(true) }
+    var selectedReceipt by remember { mutableStateOf<ReceiptUiModel?>(null) }
     val sheetLookup = remember(sheets) { sheets.associateBy { it.id } }
     val showLearningPoints = publicConfig?.learningPointsEnabled == true || publicConfig?.rewardsEnabled == true
     val showEducationalBenefits = publicConfig?.educationalBenefitsEnabled != false
     val walletActive = walletConfig.walletEnabled && (publicConfig?.walletEnabled != false)
+
+    selectedReceipt?.let { receipt ->
+        PaymentReceiptDialog(receipt = receipt, onDismiss = { selectedReceipt = null })
+    }
 
     Scaffold(
         topBar = {
@@ -238,11 +246,16 @@ private fun WalletHomeContent(
             )
         }
     ) { padding ->
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = ledgerState is UiState.Loading,
+            onRefresh = onRefreshWallet,
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .padding(padding),
+                .padding(padding)
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -348,6 +361,27 @@ private fun WalletHomeContent(
                         )
                     }
                 }
+
+                if (!walletConfig.manualPaymentEnabled && !walletConfig.autoPaymentEnabled) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = Modifier.fillMaxWidth().testTag("wallet_payments_coming_soon")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(s.paymentsComingSoonTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(s.paymentsUnavailableNotice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
             } else {
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
@@ -421,7 +455,10 @@ private fun WalletHomeContent(
                     val amountColor = if (isCredit) QuizSemanticColors.Correct else MaterialTheme.colorScheme.error
                     val prefix = if (isCredit) "+ " else "- "
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedReceipt = ReceiptUiModel.fromTransaction(tx, title) }
+                            .testTag("home_tx_${tx.id}"),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
                     ) {
                         Row(
@@ -431,10 +468,12 @@ private fun WalletHomeContent(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                val sub = listOf(tx.provider.uppercase(), tx.trxId).filter { it.isNotBlank() }.joinToString(" • ")
-                                if (sub.isNotBlank()) {
-                                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                val sub = listOf(tx.provider.uppercase(), tx.trxId, tx.receiptId).filter { it.isNotBlank() }.joinToString(" • ")
+                                Text(
+                                    text = if (sub.isNotBlank()) "$sub • ${s.tapForReceiptHint}" else s.tapForReceiptHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Text(
                                 text = "$prefix${formatBdtPrice(tx.amount, lang)}",
@@ -668,7 +707,7 @@ private fun WalletHomeContent(
 
             when (ledgerState) {
                 is UiState.Loading -> item { SkeletonCard(heightDp = 92) }
-                is UiState.Error -> item { ErrorStateCard(ledgerState.message, onRetry = onBack) }
+                is UiState.Error -> item { ErrorStateCard(ledgerState.message, onRetry = onRefreshWallet) }
                 is UiState.Success -> {
                     if (ledgerState.data.isEmpty() && walletTransactions.isEmpty() && learningPointsLedger.isEmpty() && packUnlocks.isEmpty()) {
                         item { EmptyStateView(title = s.emptyTitle, subtitle = s.emptySubtitle) }
@@ -705,6 +744,7 @@ private fun WalletHomeContent(
                     }
                 }
             }
+        }
         }
     }
 }
